@@ -21,6 +21,9 @@ from .mle_trainer import (
 from .tips_engine import (
     score_and_grade_tips,
 )
+from .safe_picks import (
+    build_safe_picks,
+)
 
 __all__ = [
     "compute_dixon_coles_matrix",
@@ -38,4 +41,5 @@ __all__ = [
     "predict_from_mle",
     "run_walk_forward_backtest",
     "score_and_grade_tips",
+    "build_safe_picks",
 ]

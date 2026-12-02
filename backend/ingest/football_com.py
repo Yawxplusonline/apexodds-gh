@@ -58,6 +58,7 @@ def _extract_football_com_markets(raw_markets: list[dict[str, Any]]) -> dict[str
     """
     parsed: dict[str, Any] = {
         "1x2": {},
+        "ou15": {},
         "ou25": {},
         "dc": {},
         "btts": {},
@@ -82,6 +83,19 @@ def _extract_football_com_markets(raw_markets: list[dict[str, Any]]) -> dict[str
                     parsed["1x2"]["draw"] = odd
                 elif desc == "away":
                     parsed["1x2"]["away"] = odd
+
+        elif mid == "18" and spec == "total=1.5":
+            for o in outcomes:
+                if o.get("isActive") != 1:
+                    continue
+                desc = str(o.get("desc", "")).lower()
+                odd = _safe_float(o.get("odds"))
+                if not odd:
+                    continue
+                if "over" in desc:
+                    parsed["ou15"]["over"] = odd
+                elif "under" in desc:
+                    parsed["ou15"]["under"] = odd
 
         elif mid == "18" and spec == "total=2.5":
             for o in outcomes:
@@ -127,16 +141,18 @@ def _extract_football_com_markets(raw_markets: list[dict[str, Any]]) -> dict[str
     return parsed
 
 
-async def fetch_football_com_gh_events(max_events: int = 45) -> dict[str, Any]:
+async def fetch_football_com_gh_events(max_events: int = 85) -> dict[str, Any]:
     """
     Fetch real live upcoming matches & odds directly from Football.com GH:
-      1. Today's Games (Premier League, LaLiga, Coppa Italia, Copa del Rey, DFB Pokal, KNVB Beker, etc.)
+      1. Today's Games Pages 1 & 2 (Premier League, LaLiga, Coppa Italia, Copa del Rey, DFB Pokal,
+         KNVB Beker, Turkiye Kupasi, domestic leagues & cups — up to ~70+ today games)
       2. Upcoming Major Leagues (Premier League MW13-14, LaLiga, UCL, Bundesliga)
     """
     t0 = time.perf_counter()
     urls = [
-        "https://www.football.com/api/gh/factsCenter/pcUpcomingEvents?sportId=sr:sport:1&marketId=1,18,10,29&pageSize=35&pageNum=1&todayGames=true",
-        "https://www.football.com/api/gh/factsCenter/pcUpcomingEvents?sportId=sr:sport:1&marketId=1,18,10,29&pageSize=35&pageNum=1",
+        "https://www.football.com/api/gh/factsCenter/pcUpcomingEvents?sportId=sr:sport:1&marketId=1,18,10,29&pageSize=50&pageNum=1&todayGames=true",
+        "https://www.football.com/api/gh/factsCenter/pcUpcomingEvents?sportId=sr:sport:1&marketId=1,18,10,29&pageSize=50&pageNum=2&todayGames=true",
+        "https://www.football.com/api/gh/factsCenter/pcUpcomingEvents?sportId=sr:sport:1&marketId=1,18,10,29&pageSize=40&pageNum=1",
     ]
 
     tournaments_all: list[dict[str, Any]] = []
@@ -153,7 +169,7 @@ async def fetch_football_com_gh_events(max_events: int = 45) -> dict[str, Any]:
                         data = payload["data"]
                         if idx == 0:
                             total_today = int(data.get("totalNum", 0))
-                        else:
+                        elif idx == 2:
                             total_upcoming = int(data.get("totalNum", 0))
                         tournaments_all.extend(data.get("tournaments") or [])
             except Exception:
@@ -213,6 +229,11 @@ async def fetch_football_com_gh_events(max_events: int = 45) -> dict[str, Any]:
             a_odd = mkts["1x2"]["away"]
             shin_probs, shin_z = devig_shin([h_odd, d_odd, a_odd])
 
+            ou15_probs = None
+            if mkts["ou15"].get("over") and mkts["ou15"].get("under"):
+                p_o15, k_o15 = devig_power([mkts["ou15"]["over"], mkts["ou15"]["under"]])
+                ou15_probs = {"over": round(p_o15[0], 4), "under": round(p_o15[1], 4), "k": round(k_o15, 4)}
+
             ou_probs = None
             if mkts["ou25"].get("over") and mkts["ou25"].get("under"):
                 p_ou, k_ou = devig_power([mkts["ou25"]["over"], mkts["ou25"]["under"]])
@@ -253,6 +274,7 @@ async def fetch_football_com_gh_events(max_events: int = 45) -> dict[str, Any]:
                         "away": round(shin_probs[2], 4),
                         "z": round(shin_z, 5),
                     },
+                    "powerOu15": ou15_probs,
                     "powerOu25": ou_probs,
                     "powerBtts": btts_probs,
                 }

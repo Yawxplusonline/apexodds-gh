@@ -5,10 +5,42 @@ export interface FootballComMeta {
   odds: number;
   markets: {
     '1x2'?: { home?: number; draw?: number; away?: number };
+    ou15?: { over?: number; under?: number };
     ou25?: { over?: number; under?: number };
     dc?: { '1x'?: number; '12'?: number; x2?: number };
     btts?: { yes?: number; no?: number };
   };
+}
+
+export interface SafePick {
+  matchId: string;
+  fixture: string;
+  league: string;
+  kickoff: string;
+  isToday: boolean;
+  gameId: string;
+  url: string;
+  marketType: string;
+  market: string;
+  odds: number;
+  winProbPct: number;
+  sharpProbPct: number;
+  evPct: number;
+  safetyScore: number;
+  tier: 'SAFE A+' | 'SAFE A' | 'SAFE B';
+  mleReal: boolean;
+}
+
+export interface SafePicksBundle {
+  totalSafePicks: number;
+  todaySafeCount: number;
+  autoAcca: {
+    legs: SafePick[];
+    combinedOdds: number;
+    combinedWinProbPct: number;
+    combinedEvPct: number;
+  };
+  picks: SafePick[];
 }
 
 export interface BestPriceInfo {

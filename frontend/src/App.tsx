@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Search,
   Server,
+  ShieldCheck,
   Table2,
   TrendingUp,
   Volume2,
@@ -25,13 +26,14 @@ import { DixonColesLabView } from './components/DixonColesLabView';
 import { MatchDeepDiveModal } from './components/MatchDeepDiveModal';
 import { MissionLedgerView } from './components/MissionLedgerView';
 import { OddsMatrixView } from './components/OddsMatrixView';
+import { SafePicksView } from './components/SafePicksView';
 import { TipsEngineView } from './components/TipsEngineView';
 import { useMissionStream } from './hooks/useMissionStream';
 import { playAlertPing } from './lib/audio';
 import { analyzeFixture, formatGhs } from './lib/quant';
 import type { AnalyzedFixture, ConsensusTip } from './types';
 
-type TabId = 'tips' | 'matrix' | 'radar' | 'lab' | 'ledger' | 'architecture';
+type TabId = 'tips' | 'safe' | 'matrix' | 'radar' | 'lab' | 'ledger' | 'architecture';
 
 const FEATURED_BOOK_OPTIONS = [
   'Football.com GH',
@@ -357,6 +359,7 @@ export default function App() {
             <div className="inline-flex p-1 rounded-lg bg-slate-900 border border-slate-800 gap-0.5">
               {[
                 { id: 'tips' as TabId, label: 'A+ Tips', icon: Award, badge: actionableTipsCount },
+                { id: 'safe' as TabId, label: 'Safe Picks & Acca', icon: ShieldCheck, badge: stream.safePicks?.todaySafeCount },
                 { id: 'matrix' as TabId, label: '+EV Matrix', icon: Table2, badge: filteredFixtures.length },
                 { id: 'radar' as TabId, label: 'Arb & Steam', icon: Flame, badge: stream.arbitrage.length },
                 { id: 'lab' as TabId, label: 'MLE & Backtest', icon: Calculator },
@@ -617,6 +620,14 @@ export default function App() {
             onOpenMatch={(id) => setActiveModalMatchId(id)}
             onLogTip={handleLogTip}
             onPushAlert={handlePushTipAlert}
+          />
+        )}
+
+        {activeTab === 'safe' && (
+          <SafePicksView
+            safePicks={stream.safePicks}
+            onLogBet={handleLogBet}
+            onToast={showToast}
           />
         )}
 

@@ -141,6 +141,7 @@ async def websocket_mission_stream(ws: WebSocket):
                 "fixtures": snapshot,
                 "arbitrage": engine.get_arbitrage_opportunities(),
                 "tips": engine.get_consensus_tips(),
+                "safePicks": engine.get_safe_picks(),
                 "steamAlerts": list(engine.steam_alerts),
                 "workerLogs": list(engine.worker_logs)[:50],
                 "health": engine.get_health_telemetry(),
@@ -187,6 +188,7 @@ async def get_mission_state(tick: bool = Query(False)) -> dict[str, Any]:
         "fixtures": engine.get_matrix_snapshot(),
         "arbitrage": engine.get_arbitrage_opportunities(),
         "tips": engine.get_consensus_tips(),
+        "safePicks": engine.get_safe_picks(),
         "steamAlerts": list(engine.steam_alerts),
         "workerLogs": list(engine.worker_logs)[:50],
         "health": engine.get_health_telemetry(),
@@ -197,6 +199,13 @@ async def get_mission_state(tick: bool = Query(False)) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # A+ Consensus Tip Engine & Push Endpoints
 # ---------------------------------------------------------------------------
+@app.get("/api/v1/safe-picks")
+async def get_safe_picks(min_win_prob: float = Query(0.68, ge=0.55, le=0.92)) -> dict[str, Any]:
+    if IS_VERCEL and not engine._real_bootstrapped:
+        await engine.ensure_real_data_loaded()
+    return engine.get_safe_picks(min_win_prob=min_win_prob)
+
+
 @app.get("/api/v1/tips")
 async def get_consensus_tips(
     bankroll: float = Query(10000.0, ge=100.0),

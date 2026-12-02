@@ -37,6 +37,7 @@ from ingest.live_adapters import (
 from ingest.notifier import AlertNotifier
 from quant import (
     blend_true_probability,
+    build_safe_picks,
     calculate_ev_pct,
     detect_two_way_arbitrage,
     devig_power,
@@ -326,7 +327,7 @@ class RealtimeMissionEngine:
             self.log("WARN", "ESPN-ODDS", f"ESPN live odds sync skipped: {exc}")
 
         try:
-            fc_res = await fetch_football_com_gh_events(max_events=36)
+            fc_res = await fetch_football_com_gh_events(max_events=85)
             fused_count = fuse_football_com_events(
                 fc_events=fc_res["events"],
                 fixtures=self.fixtures,
@@ -586,6 +587,9 @@ class RealtimeMissionEngine:
             max_single_cap_pct=max_single_cap_pct,
             max_slate_exposure_pct=max_slate_exposure_pct,
         )
+
+    def get_safe_picks(self, min_win_prob: float = 0.68) -> dict[str, Any]:
+        return build_safe_picks(self.fixtures, min_win_prob=min_win_prob)
 
     def get_closing_odds_map(self) -> dict[str, float]:
         return {m["id"]: m["fairOdds"] for m in self.get_matrix_snapshot()}
@@ -860,6 +864,7 @@ class RealtimeMissionEngine:
             "fixtures": snapshot,
             "arbitrage": self.get_arbitrage_opportunities(),
             "tips": score_and_grade_tips(snapshot, list(self.steam_alerts)),
+            "safePicks": self.get_safe_picks(),
             "newSteam": new_steam,
             "latestLog": self.worker_logs[0] if self.worker_logs else None,
         }
