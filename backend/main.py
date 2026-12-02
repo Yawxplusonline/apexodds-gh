@@ -125,6 +125,11 @@ class PushTipAlertRequest(BaseModel):
     bankrollGhs: float = 10000.0
 
 
+class BetNowDigestRequest(BaseModel):
+    bankrollGhs: float = 10000.0
+    onlyRealLive: bool = False
+
+
 # ---------------------------------------------------------------------------
 # WebSocket Real-Time Mission Stream
 # ---------------------------------------------------------------------------
@@ -481,6 +486,62 @@ async def update_connectors_config(req: ConnectorConfigRequest) -> dict[str, Any
             raise HTTPException(status_code=400, detail=f"Custom JSON endpoint error: {exc}")
 
     return {"ok": True, "customResult": custom_result, "health": engine.get_health_telemetry()}
+
+
+@app.post("/api/v1/alerts/bet-now-digest")
+async def send_bet_now_digest(req: BetNowDigestRequest) -> dict[str, Any]:
+    if IS_VERCEL and not engine._real_bootstrapped:
+        await engine.ensure_real_data_loaded()
+    tips_data = engine.get_consensus_tips(bankroll_ghs=req.bankrollGhs)
+    qualified = [
+        t
+        for t in tips_data["tips"]
+        if t["grade"] in ("A+", "A") or (t["grade"] == "B" and t["score"] >= 62.0)
+    ]
+    if req.onlyRealLive:
+        qualified = [t for t in qualified if t.get("mleSourceReal") and t.get("footballCom")]
+
+    # Prioritize REAL MLE + LIVE FOOTBALL.COM first, then grade & score
+    qualified.sort(
+        key=lambda t: (
+            1 if (t.get("mleSourceReal") and t.get("footballCom")) else 0,
+            1 if t.get("footballCom") else 0,
+            1 if t.get("isToday") else 0,
+            t["score"],
+        ),
+        reverse=True,
+    )
+
+    if not qualified:
+        lines = ["No A+, A, or strong B games currently pass all 5 checkpoints."]
+    else:
+        lines = []
+        for idx, t in enumerate(qualified[:8], start=1):
+            fc = t.get("footballCom") or {}
+            gid = f" [FC ID #{fc['gameId']}]" if fc.get("gameId") else ""
+            tags = " ★REAL MLE+LIVE FC" if (t.get("mleSourceReal") and fc) else (" • LIVE FC" if fc else "")
+            lines.append(
+                f"{idx}. [{t['grade']} {t['score']}] {t['fixture']}{gid}{tags} — {t['market']} @ {t['odds']:.2f} (+{t['evPct']:.1f}% EV) | Stake ₵{t['slateStakeGhs']:.2f}"
+            )
+
+    res = await engine.notifier.dispatch_alert(
+        title=f"BET NOW DIGEST ({len(qualified)} Qualified Football.com GH Picks)",
+        body_lines=lines,
+        config=engine.external_config,
+        force=True,
+    )
+    engine.log(
+        "ALERT",
+        "BET-NOW",
+        f"Dispatched Bet Now notification for {len(qualified)} qualified picks ({res.get('mode') or ('DELIVERED' if res.get('sent') else 'FAILED')}).",
+    )
+    return {
+        "ok": True,
+        "count": len(qualified),
+        "picks": qualified[:10],
+        "dispatch": res,
+        "alertHistory": list(engine.notifier.history)[:25],
+    }
 
 
 @app.post("/api/v1/alerts/test")

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { ArchitectureView } from './components/ArchitectureView';
 import { ArbSteamRadarView } from './components/ArbSteamRadarView';
+import { BetNowView } from './components/BetNowView';
 import { DixonColesLabView } from './components/DixonColesLabView';
 import { MatchDeepDiveModal } from './components/MatchDeepDiveModal';
 import { MissionLedgerView } from './components/MissionLedgerView';
@@ -31,9 +32,9 @@ import { TipsEngineView } from './components/TipsEngineView';
 import { useMissionStream } from './hooks/useMissionStream';
 import { playAlertPing } from './lib/audio';
 import { analyzeFixture, formatGhs } from './lib/quant';
-import type { AnalyzedFixture, ConsensusTip } from './types';
+import type { AnalyzedFixture, ConsensusTip, SafePick } from './types';
 
-type TabId = 'tips' | 'safe' | 'matrix' | 'radar' | 'lab' | 'ledger' | 'architecture';
+type TabId = 'betnow' | 'tips' | 'safe' | 'matrix' | 'radar' | 'lab' | 'ledger' | 'architecture';
 
 const FEATURED_BOOK_OPTIONS = [
   'Football.com GH',
@@ -58,7 +59,7 @@ const FEATURED_BOOK_OPTIONS = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>('tips');
+  const [activeTab, setActiveTab] = useState<TabId>('betnow');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(false);
 
   // Risk & Filter controls
@@ -207,6 +208,38 @@ export default function App() {
     });
   };
 
+  const handleLogSafePick = async (pick: SafePick, stakeGhs: number) => {
+    await handleLogBet({
+      matchId: pick.matchId,
+      fixture: pick.fixture,
+      league: pick.league,
+      market: pick.market,
+      bookmaker: 'Football.com GH',
+      oddsTaken: pick.odds,
+      pTrue: pick.winProbPct / 100,
+      evPct: pick.evPct,
+      stakeGhs,
+      closingOdds: Number((1 / Math.max(0.05, pick.winProbPct / 100)).toFixed(2)),
+    });
+  };
+
+  const handleSendBetNowDigest = async (onlyRealLive: boolean) => {
+    const res = await fetch('/api/v1/alerts/bet-now-digest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bankrollGhs: bankroll || 10000, onlyRealLive }),
+    });
+    const data = await res.json();
+    await stream.refreshHealth();
+    if (data.dispatch?.mode === 'LOCAL_ONLY') {
+      showToast(`Bet Now notification triggered for ${data.count} picks (add Telegram/Discord in API & Alerts for mobile push).`);
+    } else if (data.dispatch?.sent) {
+      showToast(`Bet Now notification DELIVERED for ${data.count} picks to Telegram / Discord!`);
+    } else {
+      showToast(`Bet Now notification logged (${data.count} picks).`);
+    }
+  };
+
   const handlePushTipAlert = async (matchId: string) => {
     const res = await fetch('/api/v1/tips/push', {
       method: 'POST',
@@ -231,6 +264,13 @@ export default function App() {
 
   const secondsAgo = Math.max(0, Math.floor((Date.now() - stream.lastTickTs) / 1000));
   const actionableTipsCount = (stream.tips?.counts['A+'] || 0) + (stream.tips?.counts.A || 0);
+  const betNowCount = useMemo(
+    () =>
+      (stream.tips?.tips || []).filter(
+        (t) => t.grade === 'A+' || t.grade === 'A' || (t.grade === 'B' && t.score >= 60)
+      ).length,
+    [stream.tips]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-terminal-bg text-slate-100">
@@ -358,8 +398,9 @@ export default function App() {
           <div className="flex items-center justify-between sm:justify-end gap-2 overflow-x-auto pb-0.5">
             <div className="inline-flex p-1 rounded-lg bg-slate-900 border border-slate-800 gap-0.5">
               {[
+                { id: 'betnow' as TabId, label: 'Bet Now', icon: Zap, badge: betNowCount, highlight: true },
                 { id: 'tips' as TabId, label: 'A+ Tips', icon: Award, badge: actionableTipsCount },
-                { id: 'safe' as TabId, label: 'Safe Picks & Acca', icon: ShieldCheck, badge: stream.safePicks?.todaySafeCount },
+                { id: 'safe' as TabId, label: 'Safe Picks', icon: ShieldCheck, badge: stream.safePicks?.todaySafeCount },
                 { id: 'matrix' as TabId, label: '+EV Matrix', icon: Table2, badge: filteredFixtures.length },
                 { id: 'radar' as TabId, label: 'Arb & Steam', icon: Flame, badge: stream.arbitrage.length },
                 { id: 'lab' as TabId, label: 'MLE & Backtest', icon: Calculator },
@@ -373,13 +414,33 @@ export default function App() {
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id)}
                     className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                      active ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                      active
+                        ? tab.highlight
+                          ? 'bg-emerald-500 text-slate-950 font-extrabold shadow-sm'
+                          : 'bg-slate-800 text-white shadow-sm'
+                        : tab.highlight
+                          ? 'text-emerald-300 hover:bg-emerald-500/15 font-semibold'
+                          : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${active ? 'text-emerald-400' : 'text-slate-400'}`} />
+                    <Icon
+                      className={`w-3.5 h-3.5 ${
+                        active && tab.highlight
+                          ? 'text-slate-950'
+                          : active || tab.highlight
+                            ? 'text-emerald-400'
+                            : 'text-slate-400'
+                      }`}
+                    />
                     {tab.label}
                     {tab.badge !== undefined && tab.badge !== 0 && (
-                      <span className="px-1.5 py-0.2 text-[10px] font-mono rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                      <span
+                        className={`px-1.5 py-0.2 text-[10px] font-mono rounded ${
+                          active && tab.highlight
+                            ? 'bg-slate-950/20 text-slate-950 font-bold'
+                            : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        }`}
+                      >
                         {tab.badge}
                       </span>
                     )}
@@ -612,6 +673,21 @@ export default function App() {
         </section>
 
         {/* ACTIVE TAB VIEW */}
+        {activeTab === 'betnow' && (
+          <BetNowView
+            tipsBundle={stream.tips}
+            safePicks={stream.safePicks}
+            bankroll={bankroll || 10000}
+            kellyMultiplier={kellyMultiplier}
+            onOpenMatch={(id) => setActiveModalMatchId(id)}
+            onLogTip={handleLogTip}
+            onLogSafePick={handleLogSafePick}
+            onPushSingleAlert={handlePushTipAlert}
+            onSendDigest={handleSendBetNowDigest}
+            onToast={showToast}
+          />
+        )}
+
         {activeTab === 'tips' && (
           <TipsEngineView
             tipsBundle={stream.tips}
