@@ -1,0 +1,19 @@
+# Python
+backend/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+backend/apexodds.db
+backend/apexodds_config.json
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+npm-debug.log*
+
+# Vercel / Env / IDE
+.vercel/
+.env
+.env.local
+.DS_Store
+Thumbs.db
