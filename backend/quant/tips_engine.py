@@ -122,6 +122,7 @@ def score_and_grade_tips(
                 "league": m["league"],
                 "venue": m.get("venue", ""),
                 "kickoff": m["kickoff"],
+                "isToday": bool(m.get("isToday", False)),
                 "market": m["market"],
                 "bookmaker": best_book,
                 "odds": best_odds,

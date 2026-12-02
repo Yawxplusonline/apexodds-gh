@@ -20,7 +20,7 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
   onLogTip,
   onPushAlert,
 }) => {
-  const [gradeFilter, setGradeFilter] = useState<'ACTIONABLE' | 'A+' | 'ALL'>('ACTIONABLE');
+  const [gradeFilter, setGradeFilter] = useState<'TODAY' | 'ACTIONABLE' | 'A+' | 'ALL'>('TODAY');
   const [maxSlatePct, setMaxSlatePct] = useState<number>(15.0);
   const [pushingId, setPushingId] = useState<string | null>(null);
 
@@ -59,8 +59,14 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
     return { finalTips, scaleFactor, totalRawPct, totalActionableGhs };
   }, [tipsBundle, bankroll, kellyMultiplier, maxSlatePct]);
 
+  const todayTipsCount = useMemo(
+    () => scaled.finalTips.filter((t) => t.isToday).length,
+    [scaled.finalTips]
+  );
+
   const visibleTips = useMemo(() => {
     return scaled.finalTips.filter((t) => {
+      if (gradeFilter === 'TODAY') return Boolean(t.isToday);
       if (gradeFilter === 'A+') return t.grade === 'A+';
       if (gradeFilter === 'ACTIONABLE') return t.grade === 'A+' || t.grade === 'A' || t.grade === 'B';
       return true;
@@ -144,9 +150,10 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
           <div className="flex flex-wrap items-center gap-2">
             {[
-              { id: 'ACTIONABLE' as const, label: `Actionable Tips (A+/A/B: ${counts['A+'] + counts.A + counts.B})` },
+              { id: 'TODAY' as const, label: `🔥 Today's Games (${todayTipsCount})` },
+              { id: 'ACTIONABLE' as const, label: `All Actionable (A+/A/B: ${counts['A+'] + counts.A + counts.B})` },
               { id: 'A+' as const, label: `A+ Elite Only (${counts['A+']})` },
-              { id: 'ALL' as const, label: `All Graded Matches (${scaled.finalTips.length})` },
+              { id: 'ALL' as const, label: `All Matches (${scaled.finalTips.length})` },
             ].map((pill) => (
               <button
                 key={pill.id}
@@ -191,6 +198,11 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
                   <span className={`px-2 py-0.5 rounded text-xs font-mono ${gradeBadge(tip.grade)}`}>
                     {tip.grade} • {tip.score}/100
                   </span>
+                  {tip.isToday && (
+                    <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
+                      TODAY
+                    </span>
+                  )}
                   <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">
                     {tip.league}
                   </span>

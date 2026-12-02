@@ -111,7 +111,8 @@ export default function App() {
     const q = searchQuery.trim().toLowerCase();
     return analyzedAll
       .filter((m) => {
-        if (selectedLeague !== 'All' && m.league !== selectedLeague) return false;
+        if (selectedLeague === 'TODAY' && !m.isToday) return false;
+        if (selectedLeague !== 'All' && selectedLeague !== 'TODAY' && m.league !== selectedLeague) return false;
         if (m.evPct < minEv) return false;
         if (xiGateOnly && !m.xiVerified) return false;
         if (q) {

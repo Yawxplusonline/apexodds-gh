@@ -16,9 +16,11 @@ interface OddsMatrixViewProps {
 }
 
 const LEAGUES = [
-  { id: 'All', label: 'All Leagues (21)' },
+  { id: 'TODAY', label: '🔥 Today Only' },
+  { id: 'All', label: 'All Leagues' },
   { id: 'Ghana Premier League (MD13)', label: '🇬🇭 Ghana Premier League (MD13)' },
-  { id: 'EPL Matchweek 13', label: 'EPL Matchweek 13 (Dec 1–3)' },
+  { id: 'EPL Matchweek 13', label: 'EPL Matchweek 13' },
+  { id: 'La Liga (Live Today)', label: '🇪🇸 La Liga (Today)' },
   { id: 'EPL Matchweek 14', label: 'EPL Matchweek 14 (Dec 5–6)' },
 ];
 
@@ -121,6 +123,11 @@ export const OddsMatrixView: React.FC<OddsMatrixViewProps> = ({
                             }`}
                           >
                             {gradeByMatchId[m.id].grade}
+                          </span>
+                        )}
+                        {m.isToday && (
+                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
+                            TODAY
                           </span>
                         )}
                         <span className={`text-[10px] font-mono uppercase tracking-wider ${leagueTagClass}`}>

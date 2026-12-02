@@ -281,7 +281,7 @@ class RealtimeMissionEngine:
 
         try:
             espn_odds = await fetch_espn_live_epl_odds(days_ahead=5)
-            matched = apply_espn_live_odds_to_fixtures(espn_odds["events"], self.fixtures)
+            matched = apply_espn_live_odds_to_fixtures(espn_odds["events"], self.fixtures, self.fixture_map)
             summary["espnOddsMatched"] = matched
             self.live_connectors["espn"] = {
                 "name": "ESPN Football Scoreboard + DraftKings",
@@ -478,6 +478,9 @@ class RealtimeMissionEngine:
         ev_all = round(calculate_ev_pct(p_true, best_all_odds), 2)
         ev_gcg = round(calculate_ev_pct(p_true, best_gcg_odds), 2)
 
+        today_tag = datetime.now(timezone.utc).strftime("%b ") + str(datetime.now(timezone.utc).day)
+        is_today = bool(fixture.get("isToday")) or (today_tag in fixture.get("kickoff", ""))
+
         return {
             "id": fixture["id"],
             "league": fixture["league"],
@@ -485,6 +488,7 @@ class RealtimeMissionEngine:
             "away": fixture["away"],
             "venue": fixture.get("venue", ""),
             "kickoff": fixture["kickoff"],
+            "isToday": is_today,
             "market": fixture["market"],
             "oppositeMarket": fixture.get("oppositeMarket", ""),
             "oppositeBook": fixture.get("oppositeBook", "Betfair Exchange"),

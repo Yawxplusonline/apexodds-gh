@@ -12,6 +12,7 @@ export interface FixtureSnapshot {
   away: string;
   venue: string;
   kickoff: string;
+  isToday?: boolean;
   market: string;
   oppositeMarket: string;
   oppositeBook: string;
@@ -63,6 +64,7 @@ export interface ConsensusTip {
   league: string;
   venue: string;
   kickoff: string;
+  isToday?: boolean;
   market: string;
   bookmaker: string;
   odds: number;
