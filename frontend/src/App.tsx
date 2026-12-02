@@ -34,6 +34,7 @@ import type { AnalyzedFixture, ConsensusTip } from './types';
 type TabId = 'tips' | 'matrix' | 'radar' | 'lab' | 'ledger' | 'architecture';
 
 const FEATURED_BOOK_OPTIONS = [
+  'Football.com GH',
   'SportyBet GH',
   'MSport GH',
   'BetFox GH',
@@ -62,11 +63,11 @@ export default function App() {
   const [bankroll, setBankroll] = useState<number>(10000);
   const [kellyMultiplier, setKellyMultiplier] = useState<number>(0.25);
   const [capActive, setCapActive] = useState<boolean>(true);
-  const [minEv, setMinEv] = useState<number>(5.0);
-  const [targetBookFilter, setTargetBookFilter] = useState<string>('ALL_BEST');
+  const [minEv, setMinEv] = useState<number>(0.0);
+  const [targetBookFilter, setTargetBookFilter] = useState<string>('Football.com GH');
   const [xiGateOnly, setXiGateOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedLeague, setSelectedLeague] = useState<string>('All');
+  const [selectedLeague, setSelectedLeague] = useState<string>('TODAY');
 
   const [activeModalMatchId, setActiveModalMatchId] = useState<string | null>(null);
   const [ledgerRefreshSignal, setLedgerRefreshSignal] = useState<number>(0);
@@ -112,7 +113,10 @@ export default function App() {
     return analyzedAll
       .filter((m) => {
         if (selectedLeague === 'TODAY' && !m.isToday) return false;
-        if (selectedLeague !== 'All' && selectedLeague !== 'TODAY' && m.league !== selectedLeague) return false;
+        if (selectedLeague === 'Premier League (Football.com GH)' && !m.league.includes('Premier League') && !m.league.includes('EPL')) return false;
+        if (selectedLeague === 'LaLiga (Football.com GH)' && !m.league.toLowerCase().includes('laliga') && !m.league.toLowerCase().includes('la liga')) return false;
+        if (selectedLeague === 'UEFA Champions League' && !m.league.includes('Champions League')) return false;
+        if (selectedLeague === 'Ghana Premier League (MD13)' && !m.league.includes('Ghana')) return false;
         if (m.evPct < minEv) return false;
         if (xiGateOnly && !m.xiVerified) return false;
         if (q) {
@@ -242,9 +246,9 @@ export default function App() {
             </span>
             <span className="text-slate-500">|</span>
             <span>
-              {stream.health?.realDataStatus?.eplMleReal && stream.health?.realDataStatus?.gplMleReal
-                ? `REAL MLE ACTIVE: ${stream.health.realDataStatus.eplMatchesCount} EPL + ${stream.health.realDataStatus.gplMatchesCount} GPL Played Matches • ${stream.health.realDataStatus.liveMarketFixtures} Live DraftKings Shin Lines`
-                : 'Bootstrapping Real 2026/27 EPL & GPL Historical Data + Live ESPN Odds...'}
+              {stream.health?.realDataStatus?.footballComLiveFixtures
+                ? `LIVE FOOTBALL.COM GH FUSED (${stream.health.realDataStatus.footballComLiveFixtures} Live Games • ${stream.health.realDataStatus.todayFixtures || 0} Today) + ${stream.health.realDataStatus.eplMatchesCount} EPL & ${stream.health.realDataStatus.gplMatchesCount} GPL Real MLE`
+                : 'Syncing Live Football.com GH Odds + Real 2026/27 EPL & GPL MLE...'}
             </span>
             <span className="text-slate-500 hidden sm:inline">|</span>
             <span className="text-sky-300 hidden sm:inline">
@@ -468,10 +472,11 @@ export default function App() {
               onChange={(e) => setTargetBookFilter(e.target.value)}
               className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 focus:border-emerald-500 focus:outline-none rounded-lg text-xs font-mono text-slate-200"
             >
-              <option value="ALL_BEST">Best Price (All 1,936 Books)</option>
-              <option value="GCG_ONLY">🇬🇭 GCG Licensed Books Only (32)</option>
-              <option value="SHARP_ONLY">⚡ Sharp &amp; Exchanges Only (42)</option>
-              <option value="PREDICTION_ONLY">🔮 Prediction Markets Only (48)</option>
+                <option value="Football.com GH">⚽ Football.com GH (Primary Live Feed)</option>
+                <option value="ALL_BEST">Best Price (All 1,936 Books)</option>
+                <option value="GCG_ONLY">🇬🇭 GCG Licensed Books Only (33)</option>
+                <option value="SHARP_ONLY">⚡ Sharp &amp; Exchanges Only (42)</option>
+                <option value="PREDICTION_ONLY">🔮 Prediction Markets Only (48)</option>
               <optgroup label="Flagship Operators">
                 {FEATURED_BOOK_OPTIONS.map((bk) => (
                   <option key={bk} value={bk}>

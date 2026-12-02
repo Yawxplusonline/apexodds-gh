@@ -1,3 +1,16 @@
+export interface FootballComMeta {
+  eventId: string;
+  gameId: string;
+  url: string;
+  odds: number;
+  markets: {
+    '1x2'?: { home?: number; draw?: number; away?: number };
+    ou25?: { over?: number; under?: number };
+    dc?: { '1x'?: number; '12'?: number; x2?: number };
+    btts?: { yes?: number; no?: number };
+  };
+}
+
 export interface BestPriceInfo {
   book: string;
   odds: number;
@@ -23,6 +36,7 @@ export interface FixtureSnapshot {
   mleSourceReal?: boolean;
   liveMarketSource?: string;
   liveStatus?: string;
+  footballCom?: FootballComMeta | null;
   lambdaHome: number;
   lambdaAway: number;
   rho: number;
@@ -80,6 +94,7 @@ export interface ConsensusTip {
   mleCalibrated: boolean;
   mleSourceReal?: boolean;
   liveMarketSource?: string;
+  footballCom?: FootballComMeta | null;
   score: number;
   grade: 'A+' | 'A' | 'B' | 'PASS';
   tierLabel: string;
@@ -199,6 +214,8 @@ export interface HealthTelemetry {
     eplMatchesCount: number;
     gplMatchesCount: number;
     liveMarketFixtures: number;
+    footballComLiveFixtures?: number;
+    todayFixtures?: number;
   };
   secondsSinceSync: number;
   architectureGroups: ArchitectureGroup[];

@@ -219,7 +219,7 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
                   )}
                   {tip.liveMarketSource && tip.liveMarketSource.startsWith('LIVE') && (
                     <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/40 font-bold">
-                      LIVE SHIN ODDS
+                      {tip.footballCom ? `LIVE FOOTBALL.COM • ID ${tip.footballCom.gameId}` : 'LIVE SHIN ODDS'}
                     </span>
                   )}
                   {tip.xiVerified && (
@@ -265,6 +265,41 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Live Football.com GH Multi-Market Quote Strip */}
+            {tip.footballCom?.markets && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 rounded-lg bg-emerald-950/35 border border-emerald-500/25 font-mono text-[10px] text-slate-300">
+                <span className="text-emerald-400 font-bold">FOOTBALL.COM GH LIVE:</span>
+                {tip.footballCom.markets['1x2']?.home && (
+                  <span>
+                    1X2:{' '}
+                    <strong className="text-white">
+                      {tip.footballCom.markets['1x2'].home.toFixed(2)} /{' '}
+                      {(tip.footballCom.markets['1x2'].draw || 0).toFixed(2)} /{' '}
+                      {(tip.footballCom.markets['1x2'].away || 0).toFixed(2)}
+                    </strong>
+                  </span>
+                )}
+                {tip.footballCom.markets.ou25?.over && (
+                  <span>
+                    O/U 2.5:{' '}
+                    <strong className="text-sky-300">
+                      {tip.footballCom.markets.ou25.over.toFixed(2)} /{' '}
+                      {(tip.footballCom.markets.ou25.under || 0).toFixed(2)}
+                    </strong>
+                  </span>
+                )}
+                {tip.footballCom.markets.btts?.yes && (
+                  <span>
+                    GG/NG:{' '}
+                    <strong className="text-amber-300">
+                      {tip.footballCom.markets.btts.yes.toFixed(2)} /{' '}
+                      {(tip.footballCom.markets.btts.no || 0).toFixed(2)}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
 
             {/* 5-Signal Mini Bars */}
             <div className="grid grid-cols-5 gap-1.5 text-[10px] font-mono">
@@ -319,6 +354,18 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
                 <BellRing className="w-3.5 h-3.5" />
                 {pushingId === tip.matchId ? 'Pushing...' : 'Push Alert'}
               </button>
+
+              {tip.footballCom?.url && (
+                <a
+                  href={tip.footballCom.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold text-xs transition-colors flex items-center gap-1"
+                  title="Open this exact fixture on Football.com GH"
+                >
+                  Bet on Football.com ↗
+                </a>
+              )}
 
               <button
                 onClick={() => onOpenMatch(tip.matchId)}

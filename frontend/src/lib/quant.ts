@@ -1,6 +1,7 @@
 import type { AnalyzedFixture, FixtureSnapshot } from '../types';
 
 export const GCG_SET = new Set([
+  'Football.com GH',
   'SportyBet GH', 'MSport GH', 'BetFox GH', 'Betika GH', 'betPawa GH',
   'Soccabet', '1957Bet', 'MyBet.Africa', 'Premier Bet GH', 'PrideSpins',
   'Boltbet', 'Bangbet GH', 'Odibets GH', 'iLotBet', 'BongoBongo', 'Betgr8',

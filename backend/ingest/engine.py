@@ -21,6 +21,10 @@ from data import (
     generate_calibrated_historical_dataset,
     parse_historical_csv,
 )
+from ingest.football_com import (
+    fetch_football_com_gh_events,
+    fuse_football_com_events,
+)
 from ingest.live_adapters import (
     apply_espn_live_odds_to_fixtures,
     apply_odds_api_to_fixtures,
@@ -78,6 +82,15 @@ class RealtimeMissionEngine:
         self.external_config: dict[str, Any] = load_persisted_config()
 
         self.live_connectors: dict[str, dict[str, Any]] = {
+            "footballCom": {
+                "name": "Football.com GH Live Sportsbook",
+                "status": "STANDBY",
+                "lastFetch": None,
+                "latencyMs": None,
+                "totalTodayAvailable": 0,
+                "totalUpcomingAvailable": 0,
+                "ingestedCount": 0,
+            },
             "polymarket": {
                 "name": "Polymarket Gamma CLOB",
                 "status": "STANDBY",
@@ -279,8 +292,11 @@ class RealtimeMissionEngine:
         except Exception as exc:
             self.log("WARN", "REAL-SYNC", f"ESPN GPL history sync skipped: {exc}")
 
+        espn_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
         try:
             espn_odds = await fetch_espn_live_epl_odds(days_ahead=5)
+            for ev in espn_odds["events"]:
+                espn_by_pair[(ev["home"].lower(), ev["away"].lower())] = ev
             matched = apply_espn_live_odds_to_fixtures(espn_odds["events"], self.fixtures, self.fixture_map)
             summary["espnOddsMatched"] = matched
             self.live_connectors["espn"] = {
@@ -304,10 +320,38 @@ class RealtimeMissionEngine:
             self.log(
                 "LIVE",
                 "ESPN-ODDS",
-                f"Synced {espn_odds['eventsFound']} real EPL fixtures & injected {matched} LIVE DraftKings Shin-devigged odds lines ({espn_odds['latencyMs']}ms).",
+                f"Synced {espn_odds['eventsFound']} real fixtures & injected {matched} LIVE DraftKings Shin-devigged odds lines ({espn_odds['latencyMs']}ms).",
             )
         except Exception as exc:
             self.log("WARN", "ESPN-ODDS", f"ESPN live odds sync skipped: {exc}")
+
+        try:
+            fc_res = await fetch_football_com_gh_events(max_events=36)
+            fused_count = fuse_football_com_events(
+                fc_events=fc_res["events"],
+                fixtures=self.fixtures,
+                fixture_map=self.fixture_map,
+                mle_models=self.mle_models,
+                espn_events_by_pair=espn_by_pair,
+            )
+            summary["footballComFused"] = fused_count
+            self.live_connectors["footballCom"] = {
+                "name": "Football.com GH Live Sportsbook",
+                "status": fc_res["status"],
+                "lastFetch": fc_res["lastFetch"],
+                "latencyMs": fc_res["latencyMs"],
+                "totalTodayAvailable": fc_res["totalTodayAvailable"],
+                "totalUpcomingAvailable": fc_res["totalUpcomingAvailable"],
+                "ingestedCount": fused_count,
+                "todayIngested": fc_res["todayIngested"],
+            }
+            self.log(
+                "LIVE",
+                "FOOTBALL.COM-GH",
+                f"Fused {fused_count} LIVE Football.com GH matches ({fc_res['todayIngested']} today / {fc_res['totalTodayAvailable']} total today on football.com/gh) in {fc_res['latencyMs']}ms.",
+            )
+        except Exception as exc:
+            self.log("WARN", "FOOTBALL.COM-GH", f"Football.com GH live sync skipped: {exc}")
 
         await self.execute_tick_burst(manual=True)
         await self.broadcast({"type": "connectors", "liveConnectors": self.live_connectors, "health": self.get_health_telemetry()})
@@ -464,6 +508,7 @@ class RealtimeMissionEngine:
         fair_odds = round(1.0 / p_true, 3)
 
         headline_keys = [
+            "Football.com GH",
             "SportyBet GH", "MSport GH", "BetFox GH", "Betika GH", "betPawa GH",
             "Betway GH", "Betwinner GH", "1xBet GH", "Melbet GH", "22Bet GH",
             "Soccabet", "1957Bet", "Premier Bet GH", "MyBet.Africa", "Bangbet GH",
@@ -499,6 +544,7 @@ class RealtimeMissionEngine:
             "mleSourceReal": bool(fixture.get("mleSourceReal", False)),
             "liveMarketSource": fixture.get("liveMarketSource", "Simulated Local/Sharp Baseline"),
             "liveStatus": fixture.get("liveStatus", ""),
+            "footballCom": fixture.get("footballCom"),
             "lambdaHome": fixture.get("lambdaHome", 1.6),
             "lambdaAway": fixture.get("lambdaAway", 1.1),
             "rho": fixture.get("rho", -0.11),
@@ -548,8 +594,13 @@ class RealtimeMissionEngine:
         arbs: list[dict[str, Any]] = []
         for f in self.fixtures:
             summary = self._compute_best_prices(f)
-            gcg_book = summary["bestGcg"]["book"]
-            gcg_odds = summary["bestGcg"]["odds"]
+            fc = f.get("footballCom")
+            if fc and fc.get("odds"):
+                gcg_book = "Football.com GH"
+                gcg_odds = float(fc["odds"])
+            else:
+                gcg_book = summary["bestGcg"]["book"]
+                gcg_odds = summary["bestGcg"]["odds"]
             opp_book = f.get("oppositeBook", "Betfair Exchange")
             opp_odds = float(f.get("oppositeOdds", 1.95))
 
@@ -670,6 +721,8 @@ class RealtimeMissionEngine:
                 "eplMatchesCount": len(self.historical_datasets.get("EPL", [])),
                 "gplMatchesCount": len(self.historical_datasets.get("GPL", [])),
                 "liveMarketFixtures": sum(1 for f in self.fixtures if f.get("liveMarketSource")),
+                "footballComLiveFixtures": sum(1 for f in self.fixtures if f.get("footballCom")),
+                "todayFixtures": sum(1 for f in self.fixtures if f.get("isToday")),
             },
             "secondsSinceSync": int(time.time() - self.last_sync_ts),
             "architectureGroups": groups,
@@ -777,10 +830,12 @@ class RealtimeMissionEngine:
                 direction = random.choice(["up", "down"])
                 delta = 0.01 if direction == "up" else -0.01
                 for bk in random.sample(gcg_list, 3):
+                    if bk == "Football.com GH" and fixture.get("footballCom"):
+                        continue
                     odds[bk] = round(max(1.10, min(5.0, odds[bk] + delta)), 2)
                 for entry in random.sample(BOOK_REGISTRY, 8):
                     nm = entry["name"]
-                    if nm not in LIVESCORE_BOOKS:
+                    if nm not in LIVESCORE_BOOKS and not (nm == "Football.com GH" and fixture.get("footballCom")):
                         odds[nm] = round(max(1.10, min(5.0, odds[nm] + random.choice([-0.01, 0.01]))), 2)
                 fixture["oppositeOdds"] = round(min(4.20, max(1.25, fixture.get("oppositeOdds", 2.0) + random.choice([-0.01, 0.0, 0.01]))), 2)
                 fixture["lastTickDir"] = direction

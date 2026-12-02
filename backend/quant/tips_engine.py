@@ -35,8 +35,13 @@ def score_and_grade_tips(
 
     for m in fixture_summaries:
         best_gcg = m["bestGcg"]
-        best_odds = float(best_gcg["odds"])
-        best_book = best_gcg["book"]
+        fc = m.get("footballCom")
+        if fc and fc.get("odds"):
+            best_odds = float(fc["odds"])
+            best_book = "Football.com GH"
+        else:
+            best_odds = float(best_gcg["odds"])
+            best_book = best_gcg["book"]
         p_true = float(m["pTrue"])
         dc_prob = float(m["dcProb"])
         pm_prob = float(m["pmProb"])
@@ -138,6 +143,7 @@ def score_and_grade_tips(
                 "mleCalibrated": bool(m.get("mleCalibrated", False)),
                 "mleSourceReal": bool(m.get("mleSourceReal", False)),
                 "liveMarketSource": m.get("liveMarketSource", "Simulated Local/Sharp Baseline"),
+                "footballCom": fc,
                 "score": total_score,
                 "grade": grade,
                 "tierLabel": tier_label,

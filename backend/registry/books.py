@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 GCG_LICENSED_BOOKS: set[str] = {
+    "Football.com GH",
     "SportyBet GH", "MSport GH", "BetFox GH", "Betika GH", "betPawa GH",
     "Soccabet", "1957Bet", "MyBet.Africa", "Premier Bet GH", "PrideSpins",
     "Boltbet", "Bangbet GH", "Odibets GH", "iLotBet", "BongoBongo", "Betgr8",
@@ -145,6 +146,7 @@ _register_books("global", "sharp_mix", _CORE_GLOBAL + _GEN_GLOBAL)
 
 # Group 4: Ghana & Pan-African Regional XHR/JSON Workers (548 total)
 _CORE_GHANA_AFRICA = [
+    "Football.com GH",
     "SportyBet GH", "MSport GH", "BetFox GH", "Betika GH", "betPawa GH",
     "Soccabet", "1957Bet", "MyBet.Africa", "Premier Bet GH", "PrideSpins",
     "Boltbet", "Bangbet GH", "Odibets GH", "iLotBet", "BongoBongo", "Betgr8",
@@ -299,6 +301,7 @@ def build_all_book_odds(base_map: dict[str, float]) -> dict[str, float]:
     odds_obj["BetFox GH"] = round(betfox, 2)
     odds_obj["Betika GH"] = round(max(1.05, sporty - 0.01), 2)
     odds_obj["betPawa GH"] = round(max(1.05, betfox - 0.01), 2)
+    odds_obj["Football.com GH"] = round(sporty, 2)
     odds_obj["Football.com"] = round(sharp, 2)
 
     return odds_obj

@@ -18,10 +18,10 @@ interface OddsMatrixViewProps {
 const LEAGUES = [
   { id: 'TODAY', label: '🔥 Today Only' },
   { id: 'All', label: 'All Leagues' },
-  { id: 'Ghana Premier League (MD13)', label: '🇬🇭 Ghana Premier League (MD13)' },
-  { id: 'EPL Matchweek 13', label: 'EPL Matchweek 13' },
-  { id: 'La Liga (Live Today)', label: '🇪🇸 La Liga (Today)' },
-  { id: 'EPL Matchweek 14', label: 'EPL Matchweek 14 (Dec 5–6)' },
+  { id: 'Premier League (Football.com GH)', label: '🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League' },
+  { id: 'LaLiga (Football.com GH)', label: '🇪🇸 LaLiga' },
+  { id: 'UEFA Champions League', label: '🏆 Champions League' },
+  { id: 'Ghana Premier League (MD13)', label: '🇬🇭 Ghana Premier League' },
 ];
 
 export const OddsMatrixView: React.FC<OddsMatrixViewProps> = ({
@@ -157,9 +157,21 @@ export const OddsMatrixView: React.FC<OddsMatrixViewProps> = ({
                       <div className="font-semibold text-white group-hover:text-emerald-300 transition-colors">
                         {m.home} <span className="text-slate-500 font-normal">vs</span> {m.away}
                       </div>
-                      <div className="text-[11px] font-mono text-slate-400 mt-0.5">
-                        {m.kickoff} <span className="text-slate-600">•</span>{' '}
+                      <div className="text-[11px] font-mono text-slate-400 mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>{m.kickoff}</span>
+                        <span className="text-slate-600">•</span>
                         <span className="text-slate-500">{m.venue}</span>
+                        {m.footballCom?.gameId && (
+                          <a
+                            href={m.footballCom.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-emerald-400 hover:underline font-semibold"
+                          >
+                            • Football.com ID #{m.footballCom.gameId} ↗
+                          </a>
+                        )}
                       </div>
                     </td>
 

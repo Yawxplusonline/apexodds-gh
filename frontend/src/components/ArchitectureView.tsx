@@ -122,6 +122,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     }
   };
 
+  const fc = health?.liveConnectors?.footballCom;
   const poly = health?.liveConnectors?.polymarket;
   const espn = health?.liveConnectors?.espn;
   const oddsApi = health?.liveConnectors?.theOddsApi;
@@ -130,9 +131,18 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* 4 LIVE ADAPTER STATUS CARDS */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+      {/* LIVE ADAPTER STATUS CARDS */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3.5">
         {[
+          {
+            title: 'Football.com GH Live',
+            status: fc?.status || 'STANDBY',
+            latency: fc?.latencyMs,
+            metric: `${fc?.ingestedCount ?? 0} fused (${fc?.totalTodayAvailable ?? 0} today)`,
+            sub: `${fc?.totalUpcomingAvailable ?? 0} live upcoming on football.com/gh`,
+            icon: Globe,
+            color: 'border-emerald-400/50',
+          },
           {
             title: 'Polymarket Gamma CLOB',
             status: poly?.status || 'STANDBY',
