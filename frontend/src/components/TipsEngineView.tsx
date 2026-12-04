@@ -20,13 +20,15 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
   onLogTip,
   onPushAlert,
 }) => {
-  const [gradeFilter, setGradeFilter] = useState<'TODAY' | 'ACTIONABLE' | 'A+' | 'ALL'>('TODAY');
+  const [gradeFilter, setGradeFilter] = useState<'ALL_QUALIFIED' | 'A+'>('ALL_QUALIFIED');
   const [maxSlatePct, setMaxSlatePct] = useState<number>(15.0);
   const [pushingId, setPushingId] = useState<string | null>(null);
 
-  // Dynamically scale correlated slate stakes using user's live bankroll, Kelly multiplier, and max slate cap
+  // Dynamically scale correlated slate stakes for TODAY's qualified A+ (80+) and A (68+) tips
   const scaled = useMemo(() => {
-    const rawTips = tipsBundle?.tips || [];
+    const rawTips = (tipsBundle?.tips || []).filter(
+      (t) => Boolean(t.isToday) && (t.grade === 'A+' || t.grade === 'A')
+    );
     const kellyRatio = kellyMultiplier / 0.25;
 
     const recalced = rawTips.map((t) => {
@@ -34,17 +36,11 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
       return { ...t, scaledSinglePct };
     });
 
-    const actionable = recalced.filter((t) => t.grade === 'A+' || t.grade === 'A');
-    const totalRawPct = actionable.reduce((s, t) => s + t.scaledSinglePct, 0);
+    const totalRawPct = recalced.reduce((s, t) => s + t.scaledSinglePct, 0);
     const scaleFactor = totalRawPct > maxSlatePct && totalRawPct > 0 ? maxSlatePct / totalRawPct : 1.0;
 
     const finalTips = recalced.map((t) => {
-      let adjPct = 0;
-      if (t.grade === 'A+' || t.grade === 'A') {
-        adjPct = Number((t.scaledSinglePct * scaleFactor).toFixed(2));
-      } else if (t.grade === 'B') {
-        adjPct = Number((t.scaledSinglePct * scaleFactor * 0.5).toFixed(2));
-      }
+      const adjPct = Number((t.scaledSinglePct * scaleFactor).toFixed(2));
       return {
         ...t,
         slateStakePct: adjPct,
@@ -52,28 +48,39 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
       };
     });
 
-    const totalActionableGhs = finalTips
-      .filter((t) => t.grade === 'A+' || t.grade === 'A')
-      .reduce((s, t) => s + t.slateStakeGhs, 0);
+    const totalActionableGhs = finalTips.reduce((s, t) => s + t.slateStakeGhs, 0);
 
     return { finalTips, scaleFactor, totalRawPct, totalActionableGhs };
   }, [tipsBundle, bankroll, kellyMultiplier, maxSlatePct]);
 
-  const todayTipsCount = useMemo(
-    () => scaled.finalTips.filter((t) => t.isToday).length,
+  const todayAPlusCount = useMemo(
+    () => scaled.finalTips.filter((t) => t.grade === 'A+').length,
     [scaled.finalTips]
   );
 
+  const todayACount = useMemo(
+    () => scaled.finalTips.filter((t) => t.grade === 'A').length,
+    [scaled.finalTips]
+  );
+
+  const todayTotalCount = useMemo(
+    () => (tipsBundle?.tips || []).filter((t) => Boolean(t.isToday)).length,
+    [tipsBundle]
+  );
+
+  const closestTodayContenders = useMemo(() => {
+    return (tipsBundle?.tips || [])
+      .filter((t) => Boolean(t.isToday) && t.grade !== 'A+' && t.grade !== 'A')
+      .sort((a, b) => b.score - a.score || b.evPct - a.evPct)
+      .slice(0, 3);
+  }, [tipsBundle]);
+
   const visibleTips = useMemo(() => {
     return scaled.finalTips.filter((t) => {
-      if (gradeFilter === 'TODAY') return Boolean(t.isToday);
       if (gradeFilter === 'A+') return t.grade === 'A+';
-      if (gradeFilter === 'ACTIONABLE') return t.grade === 'A+' || t.grade === 'A' || t.grade === 'B';
       return true;
     });
   }, [scaled.finalTips, gradeFilter]);
-
-  const counts = tipsBundle?.counts || { 'A+': 0, A: 0, B: 0, PASS: 0 };
 
   const handlePush = async (matchId: string) => {
     setPushingId(matchId);
@@ -150,10 +157,8 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
           <div className="flex flex-wrap items-center gap-2">
             {[
-              { id: 'TODAY' as const, label: `🔥 Today's Games (${todayTipsCount})` },
-              { id: 'ACTIONABLE' as const, label: `All Actionable (A+/A/B: ${counts['A+'] + counts.A + counts.B})` },
-              { id: 'A+' as const, label: `A+ Elite Only (${counts['A+']})` },
-              { id: 'ALL' as const, label: `All Matches (${scaled.finalTips.length})` },
+              { id: 'ALL_QUALIFIED' as const, label: `🏆 Today's Qualified (A+ & A: ${scaled.finalTips.length})` },
+              { id: 'A+' as const, label: `A+ Elite Only (${todayAPlusCount})` },
             ].map((pill) => (
               <button
                 key={pill.id}
@@ -170,10 +175,9 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
           </div>
 
           <div className="flex items-center gap-3 text-[11px] font-mono">
-            <span className="text-emerald-400 font-bold">A+: {counts['A+']}</span>
-            <span className="text-sky-400 font-bold">A: {counts.A}</span>
-            <span className="text-amber-300 font-bold">B: {counts.B}</span>
-            <span className="text-slate-500">PASS: {counts.PASS}</span>
+            <span className="text-emerald-400 font-bold">TODAY A+: {todayAPlusCount}</span>
+            <span className="text-sky-400 font-bold">TODAY A: {todayACount}</span>
+            <span className="text-slate-400">SCANNED TODAY: {todayTotalCount}</span>
           </div>
         </div>
       </div>
@@ -380,9 +384,47 @@ export const TipsEngineView: React.FC<TipsEngineViewProps> = ({
       </div>
 
       {visibleTips.length === 0 && (
-        <div className="bg-terminal-card border border-terminal-border rounded-xl p-10 text-center text-xs text-slate-400 space-y-2">
-          <CheckCircle2 className="w-6 h-6 text-slate-500 mx-auto" />
-          <div>No fixtures currently pass this grade filter. Switch to &quot;All Graded Matches&quot; or trigger a live sync burst.</div>
+        <div className="bg-terminal-card border border-terminal-border rounded-xl p-6 space-y-4">
+          <div className="text-center text-xs text-slate-400 space-y-1.5">
+            <CheckCircle2 className="w-6 h-6 text-slate-500 mx-auto" />
+            <div className="text-sm font-bold text-white">
+              0 today games currently qualify for {gradeFilter === 'A+' ? 'A+ Elite (80+)' : 'A+ / A Consensus Tips (68+)'}
+            </div>
+            <div>
+              Scanned <strong>{todayTotalCount}</strong> fixtures kicking off today. Tips only appear here once verified Dixon-Coles / sharp consensus reaches ≥ 68 score.
+            </div>
+          </div>
+
+          {closestTodayContenders.length > 0 && (
+            <div className="border-t border-slate-800 pt-4 space-y-2">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                Closest Today Contenders (Watchlist Only — Below 68-pt A-Grade Threshold)
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                {closestTodayContenders.map((c) => (
+                  <div
+                    key={c.matchId}
+                    onClick={() => onOpenMatch(c.matchId)}
+                    className="bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-xl p-3 cursor-pointer transition-colors space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-bold">
+                        {c.grade} {c.score}/100
+                      </span>
+                      <span className={c.evPct >= 0 ? 'text-emerald-400' : 'text-slate-400'}>
+                        {c.evPct >= 0 ? '+' : ''}
+                        {c.evPct.toFixed(1)}% EV
+                      </span>
+                    </div>
+                    <div className="text-xs font-bold text-white truncate">{c.fixture}</div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {c.market} • {c.bookmaker} @ {c.odds.toFixed(2)} • {c.kickoff}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

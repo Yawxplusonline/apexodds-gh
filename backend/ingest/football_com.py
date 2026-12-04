@@ -326,7 +326,7 @@ def fuse_football_com_events(
         # Check if we have a real fitted Dixon-Coles MLE prediction for this pair
         mle_pred = None
         mle_real = False
-        for lk in ("EPL", "GPL"):
+        for lk in ("EPL", "LALIGA", "BUNDESLIGA", "SERIEA", "LIGUE1", "GPL"):
             m = mle_models.get(lk)
             if m:
                 pred = predict_from_mle(m, home, away)

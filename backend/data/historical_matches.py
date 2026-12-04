@@ -45,10 +45,35 @@ _CANONICAL_TEAM_MAP: dict[str, str] = {
     "sunderland": "Sunderland",
     "sunderland afc": "Sunderland",
     "atletico madrid": "Atlético Madrid",
+    "ath madrid": "Atlético Madrid",
+    "ath bilbao": "Athletic Bilbao",
+    "athletic club": "Athletic Bilbao",
     "alaves": "Alavés",
     "deportivo alaves": "Alavés",
+    "espanol": "Espanyol",
+    "rcd espanyol": "Espanyol",
+    "rcd espanyol barcelona": "Espanyol",
+    "sociedad": "Real Sociedad",
+    "vallecano": "Rayo Vallecano",
+    "betis": "Real Betis",
+    "celta": "Celta Vigo",
     "bayern munchen": "Bayern Munich",
     "fc bayern munchen": "Bayern Munich",
+    "sc paderborn 07": "Paderborn",
+    "ein frankfurt": "Eintracht Frankfurt",
+    "dortmund": "Borussia Dortmund",
+    "bvb": "Borussia Dortmund",
+    "leverkusen": "Bayer Leverkusen",
+    "m'gladbach": "Borussia Monchengladbach",
+    "fc koln": "1. FC Koln",
+    "as roma": "Roma",
+    "ac milan": "Milan",
+    "sc pisa": "Pisa",
+    "paris sg": "PSG",
+    "paris saint-germain": "PSG",
+    "paris saint germain": "PSG",
+    "toulouse": "Toulouse FC",
+    "toulouse fc": "Toulouse FC",
     "tottenham": "Tottenham Hotspur",
     "tottenham hotspur": "Tottenham Hotspur",
     "wolves": "Wolverhampton Wanderers",
@@ -310,10 +335,15 @@ def _normalize_date(raw: str) -> str:
 
 
 async def fetch_football_data_epl_csv(season_code: str = "2627") -> tuple[list[dict[str, Any]], str]:
+    return await fetch_football_data_league_csv("EPL", "E0", season_code=season_code)
+
+
+async def fetch_football_data_league_csv(
+    league_key: str, fd_code: str, season_code: str = "2627"
+) -> tuple[list[dict[str, Any]], str]:
     """
-    Download LIVE REAL EPL 2026/27 + 2025/26 historical CSVs from football-data.co.uk
-    (real scores + Betfair Exchange / Bet365 / Market Avg closing odds, zero API key).
-    Combines 25/26 + 26/27 when season_code == '2627' so MLE has 500 real matches with time decay!
+    Download LIVE REAL Football-Data.co.uk historical CSVs for any European league
+    (E0=EPL, SP1=LaLiga, D1=Bundesliga, I1=Serie A, F1=Ligue 1). Zero API key required.
     """
     codes = [season_code, "2526"] if season_code == "2627" else [season_code]
     combined: list[dict[str, Any]] = []
@@ -321,21 +351,20 @@ async def fetch_football_data_epl_csv(season_code: str = "2627") -> tuple[list[d
 
     async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
         for code in codes:
-            url = f"https://www.football-data.co.uk/mmz4281/{code}/E0.csv"
+            url = f"https://www.football-data.co.uk/mmz4281/{code}/{fd_code}.csv"
             try:
                 resp = await client.get(url, headers={"User-Agent": "ApexOddsGH/3.0"})
                 if resp.status_code == 200 and "HomeTeam" in resp.text:
-                    rows = parse_historical_csv(resp.text, league_key="EPL")
+                    rows = parse_historical_csv(resp.text, league_key=league_key)
                     if rows:
                         combined.extend(rows)
-                        loaded_urls.append(f"{code}/E0.csv ({len(rows)})")
+                        loaded_urls.append(f"{code}/{fd_code}.csv ({len(rows)})")
             except Exception:
                 continue
 
     if len(combined) < 30:
-        raise RuntimeError("Could not download real EPL CSVs from football-data.co.uk.")
+        raise RuntimeError(f"Could not download real {league_key} CSVs ({fd_code}) from football-data.co.uk.")
 
-    # Deduplicate by (date, home, away)
     seen: set[tuple[str, str, str]] = set()
     deduped: list[dict[str, Any]] = []
     for m in sorted(combined, key=lambda x: x["date"]):
@@ -344,7 +373,7 @@ async def fetch_football_data_epl_csv(season_code: str = "2627") -> tuple[list[d
             seen.add(key)
             deduped.append(m)
 
-    source_label = "LIVE REAL Football-Data.co.uk: " + " + ".join(loaded_urls)
+    source_label = f"LIVE REAL Football-Data.co.uk: " + " + ".join(loaded_urls)
     return deduped, source_label
 
 

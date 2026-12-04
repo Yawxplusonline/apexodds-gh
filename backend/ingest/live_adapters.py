@@ -111,7 +111,13 @@ async def fetch_espn_live_epl_odds(days_ahead: int = 5) -> dict[str, Any]:
     today_code = today.strftime("%Y%m%d")
 
     targets: list[tuple[str, str, str]] = [("eng.1", "EPL Matchweek 13", dc) for dc in date_codes]
-    targets.append(("esp.1", "La Liga (Live Today)", today_code))
+    for slug, lbl in (
+        ("esp.1", "La Liga (Live Today)"),
+        ("ger.1", "Bundesliga (Live Today)"),
+        ("ita.1", "Serie A (Live Today)"),
+        ("fra.1", "Ligue 1 (Live Today)"),
+    ):
+        targets.append((slug, lbl, today_code))
 
     async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
         async def fetch_one(league_slug: str, league_label: str, dcode: str) -> list[tuple[str, str, dict[str, Any]]]:

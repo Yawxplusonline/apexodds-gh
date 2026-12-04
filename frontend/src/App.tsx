@@ -32,7 +32,7 @@ import { TipsEngineView } from './components/TipsEngineView';
 import { useMissionStream } from './hooks/useMissionStream';
 import { playAlertPing } from './lib/audio';
 import { analyzeFixture, formatGhs } from './lib/quant';
-import type { AnalyzedFixture, ConsensusTip, SafePick } from './types';
+import type { AnalyzedFixture, ConsensusTip } from './types';
 
 type TabId = 'betnow' | 'tips' | 'safe' | 'matrix' | 'radar' | 'lab' | 'ledger' | 'architecture';
 
@@ -141,11 +141,6 @@ export default function App() {
     [showAllMatrixLines, filteredFixturesBase, filteredFixtures]
   );
 
-  const todayMatrixFixtures = useMemo(
-    () => analyzedAll.filter((m) => m.isToday).sort((a, b) => b.evPct - a.evPct),
-    [analyzedAll]
-  );
-
   const topEdge = filteredFixtures[0] || null;
   const totalRecommendedStake = useMemo(
     () => filteredFixtures.reduce((acc, item) => acc + item.stakeGhs, 0),
@@ -223,20 +218,14 @@ export default function App() {
     });
   };
 
-  const handleLogSafePick = async (pick: SafePick, stakeGhs: number) => {
-    await handleLogBet({
-      matchId: pick.matchId,
-      fixture: pick.fixture,
-      league: pick.league,
-      market: pick.market,
-      bookmaker: 'Football.com GH',
-      oddsTaken: pick.odds,
-      pTrue: pick.winProbPct / 100,
-      evPct: pick.evPct,
-      stakeGhs,
-      closingOdds: Number((1 / Math.max(0.05, pick.winProbPct / 100)).toFixed(2)),
-    });
-  };
+  const todayAPlusCount = useMemo(
+    () => (stream.tips?.tips || []).filter((t) => Boolean(t.isToday) && t.grade === 'A+').length,
+    [stream.tips]
+  );
+  const todayACount = useMemo(
+    () => (stream.tips?.tips || []).filter((t) => Boolean(t.isToday) && t.grade === 'A').length,
+    [stream.tips]
+  );
 
   const handleSendBetNowDigest = async (onlyRealLive: boolean) => {
     const res = await fetch('/api/v1/alerts/bet-now-digest', {
@@ -278,14 +267,32 @@ export default function App() {
   };
 
   const secondsAgo = Math.max(0, Math.floor((Date.now() - stream.lastTickTs) / 1000));
-  const actionableTipsCount = (stream.tips?.counts['A+'] || 0) + (stream.tips?.counts.A || 0);
-  const betNowCount = useMemo(
+  const actionableTipsCount = useMemo(
     () =>
       (stream.tips?.tips || []).filter(
-        (t) => t.grade === 'A+' || t.grade === 'A' || (t.grade === 'B' && t.score >= 60)
+        (t) => Boolean(t.isToday) && (t.grade === 'A+' || t.grade === 'A')
       ).length,
     [stream.tips]
   );
+  const betNowCount = useMemo(
+    () =>
+      (stream.tips?.tips || []).filter(
+        (t) =>
+          Boolean(t.isToday) &&
+          (t.grade === 'A+' || t.grade === 'A' || (t.grade === 'B' && t.score >= 60))
+      ).length,
+    [stream.tips]
+  );
+
+  const navigateToSection = (tabId: TabId) => {
+    setActiveTab(tabId);
+    window.requestAnimationFrame(() => {
+      document.getElementById('section-workspace')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-terminal-bg text-slate-100 overflow-x-hidden">
@@ -440,7 +447,7 @@ export default function App() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => navigateToSection(tab.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 whitespace-nowrap border ${
                     active
                       ? tab.highlight
@@ -461,7 +468,7 @@ export default function App() {
                     }`}
                   />
                   <span>{tab.label}</span>
-                  {tab.badge !== undefined && tab.badge !== 0 && (
+                  {tab.badge !== undefined && (
                     <span
                       className={`px-1.5 py-0.5 text-[10px] leading-none font-mono rounded ${
                         active && tab.highlight
@@ -611,14 +618,14 @@ export default function App() {
           <div className="bg-terminal-card border border-terminal-border rounded-xl p-4 flex items-start justify-between">
             <div>
               <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">
-                A+ / A Consensus Tips
+                Today&apos;s A+ / A Consensus Tips
               </p>
               <div className="mt-1.5 flex items-baseline gap-2">
                 <span className="text-2xl font-bold font-mono text-white">
-                  {stream.tips?.counts['A+'] || 0} A+
+                  {todayAPlusCount} A+
                 </span>
                 <span className="text-xs font-mono text-sky-400">
-                  + {stream.tips?.counts.A || 0} A Strong
+                  + {todayACount} A Strong
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-emerald-400 font-mono">
@@ -692,18 +699,14 @@ export default function App() {
         </section>
 
         {/* ACTIVE TAB VIEW */}
+        <div id="section-workspace" className="scroll-mt-28">
         {activeTab === 'betnow' && (
           <BetNowView
             tipsBundle={stream.tips}
-            safePicks={stream.safePicks}
-            todayMatrixFixtures={todayMatrixFixtures}
-            arbitrage={stream.arbitrage}
             bankroll={bankroll || 10000}
             kellyMultiplier={kellyMultiplier}
             onOpenMatch={(id) => setActiveModalMatchId(id)}
-            onNavigateTab={(tab) => setActiveTab(tab)}
             onLogTip={handleLogTip}
-            onLogSafePick={handleLogSafePick}
             onPushSingleAlert={handlePushTipAlert}
             onSendDigest={handleSendBetNowDigest}
             onToast={showToast}
@@ -770,6 +773,7 @@ export default function App() {
             onToast={showToast}
           />
         )}
+        </div>
       </main>
 
       {/* 1,940-BOOK MATCH DEEP-DIVE MODAL */}
