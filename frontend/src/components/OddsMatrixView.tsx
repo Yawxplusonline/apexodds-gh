@@ -9,6 +9,8 @@ interface OddsMatrixViewProps {
   totalCount: number;
   selectedLeague: string;
   onSelectLeague: (league: string) => void;
+  showAllLines: boolean;
+  onToggleShowAllLines: (showAll: boolean) => void;
   changedIds: Set<string>;
   tickCount: number;
   onOpenModal: (matchId: string) => void;
@@ -30,6 +32,8 @@ export const OddsMatrixView: React.FC<OddsMatrixViewProps> = ({
   totalCount,
   selectedLeague,
   onSelectLeague,
+  showAllLines,
+  onToggleShowAllLines,
   changedIds,
   tickCount,
   onOpenModal,
@@ -38,8 +42,8 @@ export const OddsMatrixView: React.FC<OddsMatrixViewProps> = ({
   return (
     <div className="space-y-4">
       {/* League Filter Pills & Legend */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
           {LEAGUES.map((lg) => {
             const active = selectedLeague === lg.id;
             return (
@@ -58,15 +62,30 @@ export const OddsMatrixView: React.FC<OddsMatrixViewProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-4 text-[11px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+          <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5 font-mono text-[10px]">
+            <button
+              onClick={() => onToggleShowAllLines(true)}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                showAllLines ? 'bg-sky-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              All Live Games ({fixtures.length})
+            </button>
+            <button
+              onClick={() => onToggleShowAllLines(false)}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                !showAllLines ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              +EV Edges Only
+            </button>
+          </div>
           <span className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-400" /> XI Gate Verified
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-amber-400" /> Pending 45m Window
-          </span>
-          <span className="text-slate-500 hidden sm:inline">
-            Click any row for 1,940-Book &amp; Dixon-Coles Deep-Dive
+            <span className="w-2 h-2 rounded-full bg-amber-400" /> Pending 45m
           </span>
         </div>
       </div>

@@ -200,6 +200,7 @@ class RealtimeMissionEngine:
         self._real_bootstrapped: bool = False
         self._bootstrap_lock = asyncio.Lock()
         self._bootstrap_done = asyncio.Event()
+        self._prune_expired_fixtures()
         self._seed_initial_logs_and_steam()
         self._bootstrap_mle_models()
 
@@ -396,6 +397,42 @@ class RealtimeMissionEngine:
         self.dataset_sources[lk] = f"User Uploaded CSV ({len(matches)} matches)"
         self.dataset_is_real[lk] = True
         return self.train_mle_for_league(lk, xi_decay=xi_decay, apply_to_matrix=True)
+
+    def _prune_expired_fixtures(self) -> int:
+        """
+        Remove static/historical fixtures whose kickoff date has already passed
+        so Bet Now, A+ Tips, and the Matrix only display today's & upcoming matches.
+        """
+        today_utc = datetime.now(timezone.utc).date()
+        kept: list[dict[str, Any]] = []
+        removed = 0
+        for f in self.fixtures:
+            # Never prune live Football.com GH upcoming events
+            if f.get("footballCom") or f.get("isToday"):
+                kept.append(f)
+                continue
+            ko = str(f.get("kickoff", ""))
+            # Parse patterns like 'Tue Dec 1, 20:00 GMT' or 'Wed Dec 2, 19:30 GMT'
+            parsed_date = None
+            for part in ko.split(","):
+                part = part.strip()
+                tokens = part.split()
+                if len(tokens) >= 3 and tokens[1] in ("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"):
+                    try:
+                        dt = datetime.strptime(f"{tokens[1]} {tokens[2]} {today_utc.year}", "%b %d %Y").date()
+                        parsed_date = dt
+                        break
+                    except ValueError:
+                        pass
+            if parsed_date is not None and parsed_date < today_utc:
+                removed += 1
+                continue
+            kept.append(f)
+
+        if removed > 0:
+            self.fixtures = kept
+            self.fixture_map = {f["id"]: f for f in self.fixtures}
+        return removed
 
     def _seed_initial_logs_and_steam(self) -> None:
         self.log(
@@ -1054,6 +1091,7 @@ class RealtimeMissionEngine:
                 "FOOTBALL.COM-GH",
                 f"Auto-refreshed {fused_count} live Football.com GH matches ({fc_res['todayIngested']} today / {fc_res['totalTodayAvailable']} available today) in {fc_res['latencyMs']}ms.",
             )
+            self._prune_expired_fixtures()
         except Exception as exc:
             self.live_connectors["footballCom"]["status"] = "OFFLINE_FALLBACK"
             self.log("WARN", "FOOTBALL.COM-GH", f"Football.com GH auto-refresh skipped: {exc}")

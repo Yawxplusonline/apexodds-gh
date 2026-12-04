@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
+  ArrowRightLeft,
+  Award,
   Bell,
   BellRing,
   Check,
@@ -10,18 +13,29 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Table2,
   Zap,
 } from 'lucide-react';
 import { playAlertPing } from '../lib/audio';
 import { formatGhs } from '../lib/quant';
-import type { ConsensusTip, SafePick, SafePicksBundle, TipsBundle } from '../types';
+import type {
+  AnalyzedFixture,
+  ArbitrageOpportunity,
+  ConsensusTip,
+  SafePick,
+  SafePicksBundle,
+  TipsBundle,
+} from '../types';
 
 interface BetNowViewProps {
   tipsBundle: TipsBundle | null;
   safePicks: SafePicksBundle | null;
+  todayMatrixFixtures: AnalyzedFixture[];
+  arbitrage: ArbitrageOpportunity[];
   bankroll: number;
   kellyMultiplier: number;
   onOpenMatch: (matchId: string) => void;
+  onNavigateTab: (tab: 'tips' | 'safe' | 'matrix' | 'radar') => void;
   onLogTip: (tip: ConsensusTip, stakeGhs: number) => Promise<void>;
   onLogSafePick: (pick: SafePick, stakeGhs: number) => Promise<void>;
   onPushSingleAlert: (matchId: string) => Promise<void>;
@@ -32,9 +46,12 @@ interface BetNowViewProps {
 export const BetNowView: React.FC<BetNowViewProps> = ({
   tipsBundle,
   safePicks,
+  todayMatrixFixtures,
+  arbitrage,
   bankroll,
   kellyMultiplier,
   onOpenMatch,
+  onNavigateTab,
   onLogTip,
   onLogSafePick,
   onPushSingleAlert,
@@ -426,68 +443,249 @@ export const BetNowView: React.FC<BetNowViewProps> = ({
         </div>
       )}
 
-      {/* VERIFIED SAFE A+ TODAY QUICK STRIP */}
-      {verifiedSafeToday.length > 0 && (
-        <div className="bg-terminal-card border border-sky-500/30 rounded-2xl p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-sky-400" />
-              <h3 className="text-sm font-bold text-white">
-                Today&apos;s High-Confidence `SAFE A+` Football.com GH Picks (85%+ Win Prob)
-              </h3>
-            </div>
-            <span className="text-[11px] font-mono text-sky-300 flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> Ideal for 2–3 leg safe Football.com GH slips
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-            {verifiedSafeToday.map((p) => (
-              <div
-                key={p.matchId}
-                className="bg-slate-950 border border-slate-800 hover:border-sky-500/40 rounded-xl p-3 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 mb-0.5">
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500 text-slate-950 font-bold">
-                      {p.winProbPct}% WIN
-                    </span>
-                    {p.mleReal && (
-                      <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-sky-500/20 text-sky-300">
-                        REAL MLE
-                      </span>
-                    )}
-                    <span className="text-[10px] font-mono text-emerald-400">ID #{p.gameId}</span>
-                  </div>
-                  <div className="text-xs font-bold text-white truncate">{p.fixture}</div>
-                  <div className="text-[11px] text-slate-400 truncate">
-                    {p.market} <span className="text-emerald-400 font-mono font-bold">@ {p.odds.toFixed(2)}</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1 shrink-0">
-                  {p.url && (
-                    <a
-                      href={p.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px] text-center"
-                    >
-                      Bet ↗
-                    </a>
-                  )}
-                  <button
-                    onClick={() => void onLogSafePick(p, 100)}
-                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[10px]"
-                  >
-                    Log ₵100
-                  </button>
-                </div>
-              </div>
-            ))}
+      {/* LIVE GAMES ACROSS ALL SECTIONS OVERVIEW BOARD */}
+      <div className="space-y-3 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-400" />
+              Live Games Across Every Section (At-a-Glance Directory)
+            </h3>
+            <p className="text-xs text-slate-400">
+              See the exact live matches inside <strong>A+ Tips</strong>, <strong>Safe Picks</strong>, <strong>+EV Matrix (Today)</strong>, and <strong>Arb &amp; Steam</strong> right here — click any match to inspect or bet.
+            </p>
           </div>
         </div>
-      )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* PANEL 1: A+ & A CONSENSUS TIPS */}
+          <div className="bg-terminal-card border border-emerald-500/30 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Award className="w-4 h-4 text-emerald-400" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-white">
+                  A+ &amp; A Consensus Tips
+                </h4>
+              </div>
+              <button
+                onClick={() => onNavigateTab('tips')}
+                className="text-[11px] font-mono text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+              >
+                Open A+ Tips <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {(tipsBundle?.tips || [])
+                .filter((t) => t.grade === 'A+' || t.grade === 'A')
+                .slice(0, 6)
+                .map((t) => (
+                  <div
+                    key={t.matchId}
+                    onClick={() => onOpenMatch(t.matchId)}
+                    className="bg-slate-950 border border-slate-800/80 hover:border-emerald-500/40 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 mb-0.5">
+                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${gradeBadge(t.grade)}`}>
+                          {t.grade} {t.score}
+                        </span>
+                        {t.mleSourceReal && (
+                          <span className="text-[9px] font-mono px-1 rounded bg-sky-500/20 text-sky-300">REAL MLE</span>
+                        )}
+                        {t.footballCom && (
+                          <span className="text-[9px] font-mono text-emerald-400">FC #{t.footballCom.gameId}</span>
+                        )}
+                      </div>
+                      <div className="text-xs font-bold text-white truncate">{t.fixture}</div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {t.market} • {t.kickoff}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono shrink-0">
+                      <div className="text-xs font-bold text-emerald-400">
+                        {t.bookmaker} @ {t.odds.toFixed(2)}
+                      </div>
+                      <div className="text-[10px] text-emerald-300">+{t.evPct.toFixed(1)}% EV</div>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+
+          {/* PANEL 2: TODAY'S SAFE PICKS */}
+          <div className="bg-terminal-card border border-sky-500/30 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-sky-400" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-white">
+                  Safe Picks Today ({safePicks?.todaySafeCount || 0})
+                </h4>
+              </div>
+              <button
+                onClick={() => onNavigateTab('safe')}
+                className="text-[11px] font-mono text-sky-400 hover:text-sky-300 flex items-center gap-1"
+              >
+                Open Safe Picks &amp; Acca <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {verifiedSafeToday.map((p) => (
+                <div
+                  key={p.matchId}
+                  className="bg-slate-950 border border-slate-800/80 hover:border-sky-500/40 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 mb-0.5">
+                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500 text-slate-950 font-bold">
+                        {p.winProbPct}% WIN
+                      </span>
+                      {p.mleReal && (
+                        <span className="text-[9px] font-mono px-1 rounded bg-sky-500/20 text-sky-300">REAL MLE</span>
+                      )}
+                      <span className="text-[10px] font-mono text-emerald-400">ID #{p.gameId}</span>
+                    </div>
+                    <div className="text-xs font-bold text-white truncate">{p.fixture}</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {p.market} • {p.league}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right font-mono">
+                      <div className="text-xs font-bold text-white">@ {p.odds.toFixed(2)}</div>
+                    </div>
+                    {p.url && (
+                      <a
+                        href={p.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px]"
+                      >
+                        Bet ↗
+                      </a>
+                    )}
+                    <button
+                      onClick={() => void onLogSafePick(p, 100)}
+                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[10px]"
+                    >
+                      Log
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* PANEL 3: TODAY'S +EV MATRIX SLATE */}
+          <div className="bg-terminal-card border border-purple-500/30 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Table2 className="w-4 h-4 text-purple-400" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-white">
+                  +EV Matrix — Live Games Today ({todayMatrixFixtures.length})
+                </h4>
+              </div>
+              <button
+                onClick={() => onNavigateTab('matrix')}
+                className="text-[11px] font-mono text-purple-300 hover:text-purple-200 flex items-center gap-1"
+              >
+                Open Full +EV Matrix <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {todayMatrixFixtures.slice(0, 6).map((m) => (
+                <div
+                  key={m.id}
+                  onClick={() => onOpenMatch(m.id)}
+                  className="bg-slate-950 border border-slate-800/80 hover:border-purple-500/40 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 mb-0.5">
+                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">
+                        TODAY
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400 truncate">{m.league}</span>
+                      {m.footballCom?.gameId && (
+                        <span className="text-[9px] font-mono text-emerald-400">ID #{m.footballCom.gameId}</span>
+                      )}
+                    </div>
+                    <div className="text-xs font-bold text-white truncate">
+                      {m.home} vs {m.away}
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {m.market} • {m.kickoff}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono shrink-0">
+                    <div className="text-xs font-bold text-white">
+                      {m.selectedBook} @ {m.selectedOdds.toFixed(2)}
+                    </div>
+                    <div className={`text-[10px] font-bold ${m.evPct >= 0 ? 'text-emerald-400' : 'text-slate-400'}`}>
+                      {m.evPct >= 0 ? '+' : ''}
+                      {m.evPct.toFixed(1)}% EV
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {todayMatrixFixtures.length === 0 && (
+                <div className="text-xs text-slate-500 py-4 text-center">
+                  Loading today&apos;s live Football.com GH games...
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* PANEL 4: ARB & STEAM RADAR */}
+          <div className="bg-terminal-card border border-amber-500/30 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <ArrowRightLeft className="w-4 h-4 text-amber-400" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-white">
+                  Arb &amp; Steam — Active Surebets ({arbitrage.length})
+                </h4>
+              </div>
+              <button
+                onClick={() => onNavigateTab('radar')}
+                className="text-[11px] font-mono text-amber-300 hover:text-amber-200 flex items-center gap-1"
+              >
+                Open Arb &amp; Steam <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {arbitrage.slice(0, 6).map((a) => (
+                <div
+                  key={a.id}
+                  onClick={() => onOpenMatch(a.matchId)}
+                  className="bg-slate-950 border border-slate-800/80 hover:border-amber-500/40 rounded-xl p-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 mb-0.5">
+                      <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500 text-slate-950 font-bold">
+                        +{a.roiPct.toFixed(2)}% ROI
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400 truncate">{a.league}</span>
+                    </div>
+                    <div className="text-xs font-bold text-white truncate">{a.fixture}</div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {a.sideA.book} ({a.sideA.odds.toFixed(2)}) ↔ {a.sideB.book} ({a.sideB.odds.toFixed(2)})
+                    </div>
+                  </div>
+                  <div className="text-right font-mono shrink-0">
+                    <div className="text-xs font-bold text-emerald-400">
+                      +{formatGhs(a.guaranteedProfitGhs)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">per ₵{a.totalStakeGhs}</div>
+                  </div>
+                </div>
+              ))}
+              {arbitrage.length === 0 && (
+                <div className="text-xs text-slate-500 py-4 text-center">
+                  Scanning 1,940 books for cross-book surebets...
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

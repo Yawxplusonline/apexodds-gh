@@ -12,6 +12,7 @@ import csv
 import io
 import math
 import random
+import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -44,7 +45,10 @@ _CANONICAL_TEAM_MAP: dict[str, str] = {
     "sunderland": "Sunderland",
     "sunderland afc": "Sunderland",
     "atletico madrid": "Atlético Madrid",
-    "atlético madrid": "Atlético Madrid",
+    "alaves": "Alavés",
+    "deportivo alaves": "Alavés",
+    "bayern munchen": "Bayern Munich",
+    "fc bayern munchen": "Bayern Munich",
     "tottenham": "Tottenham Hotspur",
     "tottenham hotspur": "Tottenham Hotspur",
     "wolves": "Wolverhampton Wanderers",
@@ -96,9 +100,14 @@ _CANONICAL_TEAM_MAP: dict[str, str] = {
 }
 
 
+def _strip_accents(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
+
+
 def normalize_team_name(raw: str) -> str:
     cleaned = raw.strip().lstrip("\ufeff")
-    return _CANONICAL_TEAM_MAP.get(cleaned.lower(), cleaned)
+    key = _strip_accents(cleaned).lower()
+    return _CANONICAL_TEAM_MAP.get(key, cleaned)
 
 
 # Offline fallback priors if machine has no internet

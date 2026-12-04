@@ -71,6 +71,7 @@ export default function App() {
   const [xiGateOnly, setXiGateOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedLeague, setSelectedLeague] = useState<string>('TODAY');
+  const [showAllMatrixLines, setShowAllMatrixLines] = useState<boolean>(true);
 
   const [activeModalMatchId, setActiveModalMatchId] = useState<string | null>(null);
   const [ledgerRefreshSignal, setLedgerRefreshSignal] = useState<number>(0);
@@ -111,7 +112,7 @@ export default function App() {
     return map;
   }, [stream.tips]);
 
-  const filteredFixtures = useMemo(() => {
+  const filteredFixturesBase = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return analyzedAll
       .filter((m) => {
@@ -120,7 +121,6 @@ export default function App() {
         if (selectedLeague === 'LaLiga (Football.com GH)' && !m.league.toLowerCase().includes('laliga') && !m.league.toLowerCase().includes('la liga')) return false;
         if (selectedLeague === 'UEFA Champions League' && !m.league.includes('Champions League')) return false;
         if (selectedLeague === 'Ghana Premier League (MD13)' && !m.league.includes('Ghana')) return false;
-        if (m.evPct < minEv) return false;
         if (xiGateOnly && !m.xiVerified) return false;
         if (q) {
           const hay = `${m.home} ${m.away} ${m.venue} ${m.league} ${m.market} ${m.selectedBook}`.toLowerCase();
@@ -129,7 +129,22 @@ export default function App() {
         return true;
       })
       .sort((a, b) => b.evPct - a.evPct);
-  }, [analyzedAll, selectedLeague, minEv, xiGateOnly, searchQuery]);
+  }, [analyzedAll, selectedLeague, xiGateOnly, searchQuery]);
+
+  const filteredFixtures = useMemo(
+    () => filteredFixturesBase.filter((m) => m.evPct >= minEv),
+    [filteredFixturesBase, minEv]
+  );
+
+  const matrixDisplayedFixtures = useMemo(
+    () => (showAllMatrixLines ? filteredFixturesBase : filteredFixtures),
+    [showAllMatrixLines, filteredFixturesBase, filteredFixtures]
+  );
+
+  const todayMatrixFixtures = useMemo(
+    () => analyzedAll.filter((m) => m.isToday).sort((a, b) => b.evPct - a.evPct),
+    [analyzedAll]
+  );
 
   const topEdge = filteredFixtures[0] || null;
   const totalRecommendedStake = useMemo(
@@ -414,7 +429,7 @@ export default function App() {
               { id: 'betnow' as TabId, label: 'Bet Now', icon: Zap, badge: betNowCount, highlight: true },
               { id: 'tips' as TabId, label: 'A+ Tips', icon: Award, badge: actionableTipsCount },
               { id: 'safe' as TabId, label: 'Safe Picks', icon: ShieldCheck, badge: stream.safePicks?.todaySafeCount },
-              { id: 'matrix' as TabId, label: '+EV Matrix', icon: Table2, badge: filteredFixtures.length },
+              { id: 'matrix' as TabId, label: '+EV Matrix', icon: Table2, badge: matrixDisplayedFixtures.length },
               { id: 'radar' as TabId, label: 'Arb & Steam', icon: Flame, badge: stream.arbitrage.length },
               { id: 'lab' as TabId, label: 'MLE & Backtest', icon: Calculator },
               { id: 'ledger' as TabId, label: 'CLV Ledger', icon: BookOpenCheck, badge: stream.ledgerSummary?.openCount },
@@ -681,9 +696,12 @@ export default function App() {
           <BetNowView
             tipsBundle={stream.tips}
             safePicks={stream.safePicks}
+            todayMatrixFixtures={todayMatrixFixtures}
+            arbitrage={stream.arbitrage}
             bankroll={bankroll || 10000}
             kellyMultiplier={kellyMultiplier}
             onOpenMatch={(id) => setActiveModalMatchId(id)}
+            onNavigateTab={(tab) => setActiveTab(tab)}
             onLogTip={handleLogTip}
             onLogSafePick={handleLogSafePick}
             onPushSingleAlert={handlePushTipAlert}
@@ -713,11 +731,13 @@ export default function App() {
 
         {activeTab === 'matrix' && (
           <OddsMatrixView
-            fixtures={filteredFixtures}
+            fixtures={matrixDisplayedFixtures}
             gradeByMatchId={gradeByMatchId}
             totalCount={stream.fixtures.length || 21}
             selectedLeague={selectedLeague}
             onSelectLeague={setSelectedLeague}
+            showAllLines={showAllMatrixLines}
+            onToggleShowAllLines={setShowAllMatrixLines}
             changedIds={stream.changedIds}
             tickCount={stream.tickCount}
             onOpenModal={(id) => setActiveModalMatchId(id)}
