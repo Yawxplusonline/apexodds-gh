@@ -27,8 +27,10 @@ from ingest.football_com import (
 )
 from ingest.live_adapters import (
     apply_espn_live_odds_to_fixtures,
+    apply_espn_lineups_to_fixtures,
     apply_odds_api_to_fixtures,
     fetch_api_football_lineups,
+    fetch_espn_lineups,
     fetch_espn_live_epl_odds,
     fetch_the_odds_api_epl,
     load_persisted_config,
@@ -82,47 +84,98 @@ class RealtimeMissionEngine:
         # Persisted external keys & alert rules
         self.external_config: dict[str, Any] = load_persisted_config()
 
+        # Persistent mission ledger is attached by main.py so the Autopilot Scheduler can
+        # auto-snapshot CLV on every open ticket.
+        self.ledger: Any = None
+
+        # Full Autopilot Scheduler state (continuous 60s background cycle)
+        self.autopilot_task: asyncio.Task[Any] | None = None
+        self.autopilot_cycles: int = 0
+        self.autopilot_last_ts: float = 0.0
+        self.autopilot_last_run: str | None = None
+        self.autopilot_last_summary: dict[str, Any] = {}
+        self.autopilot_running_cycle: bool = False
+        self.last_market_refresh_ts: float = 0.0
+        self.last_xi_check_ts: float = 0.0
+        self.last_clv_snapshot_ts: float = 0.0
+        self.last_betnow_dispatch: str | None = None
+
         self.live_connectors: dict[str, dict[str, Any]] = {
             "footballCom": {
                 "name": "Football.com GH Live Sportsbook",
-                "status": "STANDBY",
+                "status": "CONNECTING",
                 "lastFetch": None,
                 "latencyMs": None,
                 "totalTodayAvailable": 0,
                 "totalUpcomingAvailable": 0,
                 "ingestedCount": 0,
+                "feed": "FREE PUBLIC",
+            },
+            "espnDraftKings": {
+                "name": "ESPN DraftKings Odds Feed",
+                "status": "CONNECTING",
+                "lastFetch": None,
+                "latencyMs": None,
+                "eventsFound": 0,
+                "oddsEventsCount": 0,
+                "matchedFixtures": 0,
+                "feed": "FREE PUBLIC",
+            },
+            "espnLineups": {
+                "name": "ESPN T-60m Starting XI Lineups",
+                "status": "CONNECTING",
+                "lastFetch": None,
+                "latencyMs": None,
+                "eventsChecked": 0,
+                "lineupsConfirmed": 0,
+                "matchedFixtures": 0,
+                "provider": "ESPN /summary",
+                "feed": "FREE PUBLIC",
             },
             "polymarket": {
                 "name": "Polymarket Gamma CLOB",
-                "status": "STANDBY",
+                "status": "CONNECTING",
                 "lastFetch": None,
                 "latencyMs": None,
                 "marketsFound": 0,
                 "sampleMarkets": [],
+                "feed": "FREE PUBLIC",
+            },
+            "footballData": {
+                "name": "Football-Data.co.uk Historical Odds",
+                "status": "CONNECTING",
+                "lastFetch": None,
+                "latencyMs": None,
+                "matchesLoaded": 0,
+                "source": "",
+                "feed": "FREE PUBLIC",
             },
             "espn": {
-                "name": "ESPN Football Scoreboard",
-                "status": "STANDBY",
+                "name": "ESPN Soccer Scoreboard",
+                "status": "CONNECTING",
                 "lastFetch": None,
                 "latencyMs": None,
                 "eventsFound": 0,
                 "liveMatches": [],
+                "feed": "FREE PUBLIC",
             },
             "theOddsApi": {
-                "name": "The Odds API v4 (Live Sharp/Global)",
-                "status": "KEY_REQUIRED" if not self.external_config.get("oddsApiKey") else "READY",
+                "name": "The Odds API v4 (Optional Legacy Key)",
+                "status": "NOT_CONFIGURED (OPTIONAL)",
                 "lastFetch": None,
                 "latencyMs": None,
                 "eventsCount": 0,
                 "requestsRemaining": None,
+                "feed": "OPTIONAL",
             },
             "apiFootball": {
-                "name": "API-Football v3 (T-60m Lineups)",
-                "status": "KEY_REQUIRED" if not self.external_config.get("apiFootballKey") else "READY",
+                "name": "API-Football v3 (Optional Legacy Key)",
+                "status": "NOT_CONFIGURED (OPTIONAL — ESPN /summary is primary)",
                 "lastFetch": None,
                 "latencyMs": None,
                 "fixturesChecked": 0,
                 "lineupsConfirmed": 0,
+                "feed": "OPTIONAL",
             },
             "custom": {
                 "name": "Custom FastAPI/JSON Bridge",
@@ -146,8 +199,13 @@ class RealtimeMissionEngine:
         self._bg_tasks: list[asyncio.Task[Any]] = []
         self._real_bootstrapped: bool = False
         self._bootstrap_lock = asyncio.Lock()
+        self._bootstrap_done = asyncio.Event()
         self._seed_initial_logs_and_steam()
         self._bootstrap_mle_models()
+
+    def attach_ledger(self, ledger: Any) -> None:
+        """Attach the persistent SQLite ledger so autopilot can auto-snapshot CLV."""
+        self.ledger = ledger
 
     async def ensure_real_data_loaded(self) -> None:
         """Lazy one-time real-data bootstrap safe for both local servers and Vercel serverless warm instances."""
@@ -248,12 +306,23 @@ class RealtimeMissionEngine:
         return out
 
     async def import_football_data_epl(self, season_code: str = "2627", xi_decay: float = 0.0022) -> dict[str, Any]:
+        t0 = time.perf_counter()
         matches, source_label = await fetch_football_data_epl_csv(season_code=season_code)
+        ms = int((time.perf_counter() - t0) * 1000)
         self.historical_datasets["EPL"] = matches
         self.dataset_sources["EPL"] = source_label
         self.dataset_is_real["EPL"] = True
         result = self.train_mle_for_league("EPL", xi_decay=xi_decay, apply_to_matrix=True)
-        self.log("LIVE", "FOOTBALL-DATA", f"Trained EPL MLE on {len(matches)} REAL matches ({source_label}).")
+        self.live_connectors["footballData"] = {
+            "name": "Football-Data.co.uk Historical Odds",
+            "status": "CONNECTED",
+            "lastFetch": f"{_utc_hms()} GMT",
+            "latencyMs": ms,
+            "matchesLoaded": len(matches),
+            "source": source_label,
+            "feed": "FREE PUBLIC",
+        }
+        self.log("LIVE", "FOOTBALL-DATA", f"Trained EPL MLE on {len(matches)} REAL matches ({source_label}) in {ms}ms.")
         return result
 
     async def import_espn_gpl_history(self, xi_decay: float = 0.0022) -> dict[str, Any]:
@@ -270,7 +339,9 @@ class RealtimeMissionEngine:
         One-click real-data sync (zero API keys required):
           1. Football-Data.co.uk 2026/27 + 2025/26 EPL CSVs -> real EPL MLE
           2. ESPN gha.1 18-club schedules -> real GPL MLE
-          3. ESPN eng.1 live Dec 1-6 DraftKings odds -> real Shin de-vigged EPL prices
+          3. ESPN eng.1 live DraftKings odds + Football.com GH prices -> Shin de-vigged matrix
+          4. ESPN public /summary -> automatic T-60m Starting XI verification
+          5. Polymarket Gamma CLOB -> free prediction-market sharps
         """
         summary: dict[str, Any] = {"eplMle": None, "gplMle": None, "espnOddsMatched": 0}
         try:
@@ -281,6 +352,7 @@ class RealtimeMissionEngine:
                 "brier": epl_res["backtest"]["brierScore"],
             }
         except Exception as exc:
+            self.live_connectors["footballData"]["status"] = "OFFLINE_FALLBACK"
             self.log("WARN", "REAL-SYNC", f"Football-Data EPL sync skipped: {exc}")
 
         try:
@@ -293,68 +365,25 @@ class RealtimeMissionEngine:
         except Exception as exc:
             self.log("WARN", "REAL-SYNC", f"ESPN GPL history sync skipped: {exc}")
 
-        espn_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
         try:
-            espn_odds = await fetch_espn_live_epl_odds(days_ahead=5)
-            for ev in espn_odds["events"]:
-                espn_by_pair[(ev["home"].lower(), ev["away"].lower())] = ev
-            matched = apply_espn_live_odds_to_fixtures(espn_odds["events"], self.fixtures, self.fixture_map)
-            summary["espnOddsMatched"] = matched
-            self.live_connectors["espn"] = {
-                "name": "ESPN Football Scoreboard + DraftKings",
-                "status": "CONNECTED",
-                "lastFetch": espn_odds["lastFetch"],
-                "latencyMs": espn_odds["latencyMs"],
-                "eventsFound": espn_odds["eventsFound"],
-                "oddsEventsCount": espn_odds["oddsEventsCount"],
-                "matchedFixtures": matched,
-                "liveMatches": [
-                    {
-                        "name": e["name"],
-                        "status": e["status"],
-                        "homeScore": e["homeScore"],
-                        "awayScore": e["awayScore"],
-                    }
-                    for e in espn_odds["events"][:6]
-                ],
-            }
-            self.log(
-                "LIVE",
-                "ESPN-ODDS",
-                f"Synced {espn_odds['eventsFound']} real fixtures & injected {matched} LIVE DraftKings Shin-devigged odds lines ({espn_odds['latencyMs']}ms).",
-            )
+            market_summary = await self.refresh_live_market_data(days_ahead=5, max_fc_events=85)
+            summary.update(market_summary)
         except Exception as exc:
-            self.log("WARN", "ESPN-ODDS", f"ESPN live odds sync skipped: {exc}")
+            self.log("WARN", "REAL-SYNC", f"Live free-feed market sync skipped: {exc}")
 
         try:
-            fc_res = await fetch_football_com_gh_events(max_events=85)
-            fused_count = fuse_football_com_events(
-                fc_events=fc_res["events"],
-                fixtures=self.fixtures,
-                fixture_map=self.fixture_map,
-                mle_models=self.mle_models,
-                espn_events_by_pair=espn_by_pair,
-            )
-            summary["footballComFused"] = fused_count
-            self.live_connectors["footballCom"] = {
-                "name": "Football.com GH Live Sportsbook",
-                "status": fc_res["status"],
-                "lastFetch": fc_res["lastFetch"],
-                "latencyMs": fc_res["latencyMs"],
-                "totalTodayAvailable": fc_res["totalTodayAvailable"],
-                "totalUpcomingAvailable": fc_res["totalUpcomingAvailable"],
-                "ingestedCount": fused_count,
-                "todayIngested": fc_res["todayIngested"],
-            }
-            self.log(
-                "LIVE",
-                "FOOTBALL.COM-GH",
-                f"Fused {fused_count} LIVE Football.com GH matches ({fc_res['todayIngested']} today / {fc_res['totalTodayAvailable']} total today on football.com/gh) in {fc_res['latencyMs']}ms.",
-            )
+            xi_summary = await self.refresh_starting_xis()
+            summary["xiConfirmed"] = xi_summary.get("lineupsConfirmed", 0)
         except Exception as exc:
-            self.log("WARN", "FOOTBALL.COM-GH", f"Football.com GH live sync skipped: {exc}")
+            self.log("WARN", "REAL-SYNC", f"ESPN T-60m lineup sync skipped: {exc}")
+
+        try:
+            await self._poll_polymarket()
+        except Exception as exc:
+            self.log("WARN", "REAL-SYNC", f"Polymarket CLOB sync skipped: {exc}")
 
         await self.execute_tick_burst(manual=True)
+        self._real_bootstrapped = True
         await self.broadcast({"type": "connectors", "liveConnectors": self.live_connectors, "health": self.get_health_telemetry()})
         return summary
 
@@ -377,7 +406,7 @@ class RealtimeMissionEngine:
         self.log(
             "INFO",
             "LINEUP",
-            "Coventry City vs Ipswich Town (Tue Dec 1, 20:00 GMT) passed T-15m Starting XI Gate verification.",
+            "Coventry City vs Ipswich Town (Tue Dec 1, 20:00 GMT) passed the automatic T-60m Starting XI Gate (ESPN /summary, zero key).",
         )
         initial_steams = [
             (
@@ -459,6 +488,9 @@ class RealtimeMissionEngine:
         self._bg_tasks.append(asyncio.create_task(self._bootstrap_real_live_data()))
         self._bg_tasks.append(asyncio.create_task(self._tick_loop()))
         self._bg_tasks.append(asyncio.create_task(self._external_poll_loop()))
+        # Continuous Full Autopilot Scheduler (free feeds, XI gate, CLV, alerts)
+        self.autopilot_task = asyncio.create_task(self._autopilot_loop())
+        self._bg_tasks.append(self.autopilot_task)
 
     async def _bootstrap_real_live_data(self) -> None:
         await asyncio.sleep(0.5)
@@ -466,12 +498,16 @@ class RealtimeMissionEngine:
             await self.sync_all_real_free_data()
         except Exception as exc:
             self.log("WARN", "BOOTSTRAP", f"Real data auto-bootstrap note: {exc}")
+        finally:
+            self._real_bootstrapped = True
+            self._bootstrap_done.set()
 
     async def stop(self) -> None:
         self.running = False
         for t in self._bg_tasks:
             t.cancel()
         self._bg_tasks.clear()
+        self.autopilot_task = None
 
     def _compute_best_prices(self, fixture: dict[str, Any]) -> dict[str, Any]:
         odds = fixture["odds"]
@@ -541,6 +577,10 @@ class RealtimeMissionEngine:
             "oppositeOdds": opp_odds,
             "xiVerified": fixture["xiVerified"],
             "xiDetail": fixture["xiDetail"],
+            "xiSource": fixture.get("xiSource", ""),
+            "xiConfirmedAt": fixture.get("xiConfirmedAt", ""),
+            "xiHomeFormation": fixture.get("xiHomeFormation", ""),
+            "xiAwayFormation": fixture.get("xiAwayFormation", ""),
             "mleCalibrated": bool(fixture.get("mleCalibrated", False)),
             "mleSourceReal": bool(fixture.get("mleSourceReal", False)),
             "liveMarketSource": fixture.get("liveMarketSource", "Simulated Local/Sharp Baseline"),
@@ -731,6 +771,7 @@ class RealtimeMissionEngine:
             "secondsSinceSync": int(time.time() - self.last_sync_ts),
             "architectureGroups": groups,
             "liveConnectors": self.live_connectors,
+            "autopilot": self.get_autopilot_telemetry(),
             "externalConfig": {
                 "polymarketEnabled": self.external_config.get("polymarketEnabled", True),
                 "espnEnabled": self.external_config.get("espnEnabled", True),
@@ -743,7 +784,13 @@ class RealtimeMissionEngine:
                 "customJsonUrl": self.external_config.get("customJsonUrl", ""),
                 "alertMinEv": self.external_config.get("alertMinEv", 8.0),
                 "alertMinArbRoi": self.external_config.get("alertMinArbRoi", 2.0),
-                "autoAlertEnabled": bool(self.external_config.get("autoAlertEnabled", False)),
+                "autoAlertEnabled": bool(self.external_config.get("autoAlertEnabled", True)),
+                "autopilotEnabled": bool(self.external_config.get("autopilotEnabled", True)),
+                "autopilotIntervalSec": int(float(self.external_config.get("autopilotIntervalSec", 60) or 60)),
+                "autoBetNowEnabled": bool(self.external_config.get("autoBetNowEnabled", True)),
+                "autoSteamEnabled": bool(self.external_config.get("autoSteamEnabled", True)),
+                "xiCheckEnabled": bool(self.external_config.get("xiCheckEnabled", True)),
+                "clvSnapshotEnabled": bool(self.external_config.get("clvSnapshotEnabled", True)),
             },
             "alertHistory": list(self.notifier.history)[:25],
         }
@@ -753,12 +800,18 @@ class RealtimeMissionEngine:
             if v is not None:
                 self.external_config[k] = v
         save_persisted_config(self.external_config)
+        # Legacy paid feeds stay OPTIONAL — the free feeds never depend on a key.
         self.live_connectors["theOddsApi"]["status"] = (
-            "READY" if self.external_config.get("oddsApiKey") else "KEY_REQUIRED"
+            "READY (LEGACY)" if self.external_config.get("oddsApiKey") else "NOT_CONFIGURED (OPTIONAL)"
         )
         self.live_connectors["apiFootball"]["status"] = (
-            "READY" if self.external_config.get("apiFootballKey") else "KEY_REQUIRED"
+            "READY (LEGACY)"
+            if self.external_config.get("apiFootballKey")
+            else "NOT_CONFIGURED (OPTIONAL — ESPN /summary is primary)"
         )
+        if self.external_config.get("autopilotEnabled", True) and self.autopilot_task is None and self.running:
+            self.autopilot_task = asyncio.create_task(self._autopilot_loop())
+            self._bg_tasks.append(self.autopilot_task)
 
     async def execute_tick_burst(self, manual: bool = False) -> dict[str, Any]:
         self.tick_count += 1
@@ -816,8 +869,11 @@ class RealtimeMissionEngine:
                         sharp_book.upper(),
                         f"{fixture['home']} vs {fixture['away']}: {sharp_book} steamed {old_sharp:.2f}→{new_sharp:.2f} | {lag_book} lagging @ {odds[lag_book]:.2f} (+{ev_pct:.2f}% EV)",
                     )
-                    # Auto-push alert if configured and above EV threshold
-                    if self.external_config.get("autoAlertEnabled") and ev_pct >= float(self.external_config.get("alertMinEv", 8.0)):
+                    # Auto-push alert in Full Autopilot Mode when above the EV threshold
+                    if (
+                        self.external_config.get("autoSteamEnabled", True)
+                        and ev_pct >= float(self.external_config.get("alertMinEv", 8.0))
+                    ):
                         asyncio.create_task(
                             self.notifier.dispatch_alert(
                                 title=f"STEAM ALERT (+{ev_pct:.2f}% EV) — {fixture['home']} vs {fixture['away']}",
@@ -870,6 +926,451 @@ class RealtimeMissionEngine:
         }
         await self.broadcast(payload)
         return payload
+
+    # ------------------------------------------------------------------
+    # Full Autopilot Scheduler: free live feeds, XI gate, CLV & alerts
+    # ------------------------------------------------------------------
+    async def _poll_polymarket(self) -> dict[str, Any]:
+        """Poll the free Polymarket Gamma CLOB endpoint and refresh connector telemetry."""
+        if not self.external_config.get("polymarketEnabled", True):
+            self.live_connectors["polymarket"]["status"] = "DISABLED"
+            return self.live_connectors["polymarket"]
+
+        t0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                resp = await client.get(
+                    "https://gamma-api.polymarket.com/markets",
+                    params={"active": "true", "closed": "false", "limit": 25},
+                    headers={"User-Agent": "ApexOddsGH/3.1"},
+                )
+            ms = int((time.perf_counter() - t0) * 1000)
+            if resp.status_code == 200:
+                data = resp.json()
+                markets = data if isinstance(data, list) else []
+                samples = [
+                    {
+                        "question": m.get("question", "Market"),
+                        "volume": m.get("volumeNum", 0),
+                        "outcomePrices": m.get("outcomePrices"),
+                    }
+                    for m in markets[:5]
+                ]
+                self.live_connectors["polymarket"] = {
+                    "name": "Polymarket Gamma CLOB",
+                    "status": "CONNECTED",
+                    "lastFetch": f"{_utc_hms()} GMT",
+                    "latencyMs": ms,
+                    "marketsFound": len(markets),
+                    "sampleMarkets": samples,
+                    "feed": "FREE PUBLIC",
+                }
+                self.log("LIVE", "POLYMARKET", f"Synced {len(markets)} active Polymarket Gamma CLOB markets in {ms}ms.")
+                return self.live_connectors["polymarket"]
+            self.live_connectors["polymarket"]["status"] = f"HTTP_{resp.status_code}"
+        except Exception as exc:
+            self.live_connectors["polymarket"]["status"] = "OFFLINE_FALLBACK"
+            self.log("WARN", "POLYMARKET", f"Polymarket API unreachable ({type(exc).__name__}); using local sharp model.")
+        return self.live_connectors["polymarket"]
+
+    async def refresh_live_market_data(self, days_ahead: int = 1, max_fc_events: int = 85) -> dict[str, Any]:
+        """
+        Autopilot step 1 — refresh the two free live odds feeds:
+          * ESPN public scoreboard / DraftKings moneyline + totals (Shin de-vigged)
+          * Football.com GH live sportsbook (1X2, O/U, DC, GG/NG)
+        """
+        summary: dict[str, Any] = {"espnEvents": 0, "espnOddsMatched": 0, "footballComFused": 0}
+        espn_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
+
+        try:
+            espn_odds = await fetch_espn_live_epl_odds(days_ahead=days_ahead)
+            for ev in espn_odds["events"]:
+                espn_by_pair[(ev["home"].lower(), ev["away"].lower())] = ev
+            matched = apply_espn_live_odds_to_fixtures(espn_odds["events"], self.fixtures, self.fixture_map)
+            summary["espnEvents"] = espn_odds["eventsFound"]
+            summary["espnOddsMatched"] = matched
+
+            self.live_connectors["espn"] = {
+                "name": "ESPN Soccer Scoreboard",
+                "status": "CONNECTED",
+                "lastFetch": espn_odds["lastFetch"],
+                "latencyMs": espn_odds["latencyMs"],
+                "eventsFound": espn_odds["eventsFound"],
+                "liveMatches": [
+                    {
+                        "name": e["name"],
+                        "status": e["status"],
+                        "homeScore": e["homeScore"],
+                        "awayScore": e["awayScore"],
+                    }
+                    for e in espn_odds["events"][:6]
+                ],
+                "feed": "FREE PUBLIC",
+            }
+            self.live_connectors["espnDraftKings"] = {
+                "name": "ESPN DraftKings Odds Feed",
+                "status": "CONNECTED",
+                "lastFetch": espn_odds["lastFetch"],
+                "latencyMs": espn_odds["latencyMs"],
+                "eventsFound": espn_odds["eventsFound"],
+                "oddsEventsCount": espn_odds["oddsEventsCount"],
+                "matchedFixtures": matched,
+                "provider": "DraftKings via ESPN",
+                "feed": "FREE PUBLIC",
+            }
+            self.log(
+                "LIVE",
+                "ESPN-DRAFTKINGS",
+                f"Auto-refreshed {espn_odds['eventsFound']} ESPN fixtures / {espn_odds['oddsEventsCount']} DraftKings priced lines; {matched} matched to matrix ({espn_odds['latencyMs']}ms).",
+            )
+        except Exception as exc:
+            self.live_connectors["espnDraftKings"]["status"] = "OFFLINE_FALLBACK"
+            self.live_connectors["espn"]["status"] = "OFFLINE_FALLBACK"
+            self.log("WARN", "ESPN-DRAFTKINGS", f"ESPN live odds refresh skipped: {exc}")
+
+        try:
+            fc_res = await fetch_football_com_gh_events(max_events=max_fc_events)
+            fused_count = fuse_football_com_events(
+                fc_events=fc_res["events"],
+                fixtures=self.fixtures,
+                fixture_map=self.fixture_map,
+                mle_models=self.mle_models,
+                espn_events_by_pair=espn_by_pair,
+            )
+            summary["footballComFused"] = fused_count
+            self.live_connectors["footballCom"] = {
+                "name": "Football.com GH Live Sportsbook",
+                "status": fc_res["status"],
+                "lastFetch": fc_res["lastFetch"],
+                "latencyMs": fc_res["latencyMs"],
+                "totalTodayAvailable": fc_res["totalTodayAvailable"],
+                "totalUpcomingAvailable": fc_res["totalUpcomingAvailable"],
+                "ingestedCount": fused_count,
+                "todayIngested": fc_res["todayIngested"],
+                "feed": "FREE PUBLIC",
+            }
+            self.log(
+                "LIVE",
+                "FOOTBALL.COM-GH",
+                f"Auto-refreshed {fused_count} live Football.com GH matches ({fc_res['todayIngested']} today / {fc_res['totalTodayAvailable']} available today) in {fc_res['latencyMs']}ms.",
+            )
+        except Exception as exc:
+            self.live_connectors["footballCom"]["status"] = "OFFLINE_FALLBACK"
+            self.log("WARN", "FOOTBALL.COM-GH", f"Football.com GH auto-refresh skipped: {exc}")
+
+        self.last_market_refresh_ts = time.time()
+        return summary
+
+    async def refresh_starting_xis(self) -> dict[str, Any]:
+        """
+        Autopilot step 2 — automatic T-60m Starting XI verification via ESPN's
+        free public /summary endpoint (replaces the manual API-Football key).
+        """
+        if not self.external_config.get("xiCheckEnabled", True):
+            self.live_connectors["espnLineups"]["status"] = "PAUSED"
+            return {"status": "PAUSED", "lineupsConfirmed": 0, "newlyVerified": 0}
+
+        try:
+            res = await fetch_espn_lineups()
+            newly = apply_espn_lineups_to_fixtures(res.get("lineups", []), self.fixtures, self.fixture_map)
+            self.live_connectors["espnLineups"] = {
+                "name": "ESPN T-60m Starting XI Lineups",
+                "status": res.get("status", "CONNECTED"),
+                "lastFetch": res.get("lastFetch"),
+                "latencyMs": res.get("latencyMs"),
+                "eventsChecked": res.get("eventsChecked", 0),
+                "lineupsConfirmed": res.get("lineupsConfirmed", 0),
+                "matchedFixtures": len(newly),
+                "confirmedPairs": res.get("confirmedPairs", []),
+                "provider": "ESPN /summary (zero key)",
+                "feed": "FREE PUBLIC",
+            }
+            self.log(
+                "LIVE",
+                "ESPN-XI",
+                f"Polled ESPN /summary across {res.get('eventsChecked', 0)} fixtures in the T-60m window; {res.get('lineupsConfirmed', 0)} Starting XIs confirmed ({len(newly)} newly verified).",
+            )
+
+            for item in newly:
+                names_ok = bool(item.get("homeStarters") and item.get("awayStarters"))
+                body = [
+                    f"League: {item['league']} ({item['kickoff']})",
+                    f"Kickoff window: T{item['minutesToKickoff']:+.0f}m • Source: ESPN /summary (free)",
+                    f"{item['fixture'].split(' vs ')[0]} ({item['homeFormation']}): "
+                    + ", ".join(item["homeStarters"][:11]),
+                    f"{item['fixture'].split(' vs ')[1]} ({item['awayFormation']}): "
+                    + ", ".join(item["awayStarters"][:11]),
+                ]
+                self.log(
+                    "LINEUP",
+                    "ESPN-XI",
+                    f"STARTING XI CONFIRMED — {item['fixture']} ({item['homeFormation']} vs {item['awayFormation']}).",
+                )
+                if names_ok and self.external_config.get("autoAlertEnabled", True):
+                    asyncio.create_task(
+                        self.notifier.dispatch_alert(
+                            title=f"STARTING XI CONFIRMED — {item['fixture']}",
+                            body_lines=body,
+                            config=self.external_config,
+                            dedupe_key=f"xi-{item['fixtureId']}",
+                            cooldown_sec=3600.0,
+                        )
+                    )
+
+            self.last_xi_check_ts = time.time()
+            return {
+                "status": res.get("status", "CONNECTED"),
+                "eventsChecked": res.get("eventsChecked", 0),
+                "lineupsConfirmed": res.get("lineupsConfirmed", 0),
+                "newlyVerified": len(newly),
+            }
+        except Exception as exc:
+            self.live_connectors["espnLineups"]["status"] = "OFFLINE_FALLBACK"
+            self.log("WARN", "ESPN-XI", f"ESPN /summary lineup poll skipped: {exc}")
+            return {"status": "OFFLINE_FALLBACK", "lineupsConfirmed": 0, "newlyVerified": 0, "error": str(exc)}
+
+    def get_bet_now_qualified(self, bankroll_ghs: float = 10000.0, only_real_live: bool = False) -> list[dict[str, Any]]:
+        tips_data = self.get_consensus_tips(bankroll_ghs=bankroll_ghs)
+        qualified = [
+            t
+            for t in tips_data["tips"]
+            if t["grade"] in ("A+", "A") or (t["grade"] == "B" and t["score"] >= 62.0)
+        ]
+        if only_real_live:
+            qualified = [t for t in qualified if t.get("mleSourceReal") and t.get("footballCom")]
+
+        # Prioritize REAL MLE + LIVE FOOTBALL.COM first, then grade & score
+        qualified.sort(
+            key=lambda t: (
+                1 if (t.get("mleSourceReal") and t.get("footballCom")) else 0,
+                1 if t.get("footballCom") else 0,
+                1 if t.get("isToday") else 0,
+                t["score"],
+            ),
+            reverse=True,
+        )
+        return qualified
+
+    async def dispatch_bet_now_digest(
+        self,
+        bankroll_ghs: float = 10000.0,
+        only_real_live: bool = False,
+        force: bool = False,
+        auto: bool = False,
+    ) -> dict[str, Any]:
+        qualified = self.get_bet_now_qualified(bankroll_ghs=bankroll_ghs, only_real_live=only_real_live)
+
+        if not qualified:
+            if auto:
+                return {
+                    "sent": False,
+                    "reason": "NO_QUALIFIED_PICKS",
+                    "count": 0,
+                    "picks": [],
+                    "alertHistory": list(self.notifier.history)[:25],
+                }
+            lines = ["No A+, A, or strong B games currently pass all 5 checkpoints."]
+        else:
+            lines = []
+            for idx, t in enumerate(qualified[:8], start=1):
+                fc = t.get("footballCom") or {}
+                gid = f" [FC ID #{fc['gameId']}]" if fc.get("gameId") else ""
+                tags = " ★REAL MLE+LIVE FC" if (t.get("mleSourceReal") and fc) else (" • LIVE FC" if fc else "")
+                lines.append(
+                    f"{idx}. [{t['grade']} {t['score']}] {t['fixture']}{gid}{tags} — {t['market']} @ {t['odds']:.2f} (+{t['evPct']:.1f}% EV) | Stake ₵{t['slateStakeGhs']:.2f}"
+                )
+
+        dedupe_key = "betnow-" + (
+            "-".join(f"{t['matchId']}:{t['grade']}:{round(t['odds'], 2)}" for t in qualified[:8])
+            if qualified
+            else "empty"
+        )
+        res = await self.notifier.dispatch_alert(
+            title=f"BET NOW DIGEST ({len(qualified)} Qualified Football.com GH Picks)",
+            body_lines=lines,
+            config=self.external_config,
+            dedupe_key=dedupe_key,
+            cooldown_sec=900.0,
+            force=force,
+        )
+        if res.get("sent"):
+            self.last_betnow_dispatch = _utc_hms()
+            mode = res.get("mode") or ("DELIVERED" if res.get("sent") else "FAILED")
+            self.log(
+                "ALERT",
+                "BET-NOW-AUTO" if auto else "BET-NOW",
+                f"Dispatched {'autopilot ' if auto else ''}Bet Now digest for {len(qualified)} qualified picks ({mode}).",
+            )
+        return {
+            "sent": bool(res.get("sent")),
+            "count": len(qualified),
+            "picks": qualified[:10],
+            "dispatch": res,
+            "alertHistory": list(self.notifier.history)[:25],
+        }
+
+    def snapshot_open_bets_clv(self) -> dict[str, Any]:
+        """Autopilot step 3 — auto-snapshot sharp closing lines for every OPEN ticket."""
+        if self.ledger is None:
+            return {"updated": 0, "summary": None, "enabled": False}
+        updated = self.ledger.snapshot_closing_lines(self.get_closing_odds_map())
+        summary = self.ledger.summary()
+        self.last_clv_snapshot_ts = time.time()
+        if updated:
+            self.log(
+                "CLV",
+                "AUTOPILOT",
+                f"Auto-snapshotted live sharp closing lines for {updated} open ticket(s). Avg CLV: {summary['avgClvPct']:+.2f}%.",
+            )
+        return {"updated": updated, "summary": summary, "enabled": True}
+
+    async def run_autopilot_cycle(self, force: bool = False) -> dict[str, Any]:
+        """Execute one complete continuous Autopilot cycle."""
+        if self.autopilot_running_cycle and not force:
+            return {"skipped": "CYCLE_IN_PROGRESS"}
+
+        self.autopilot_running_cycle = True
+        started = time.perf_counter()
+        self.autopilot_cycles += 1
+        cycle_no = self.autopilot_cycles
+        summary: dict[str, Any] = {"cycle": cycle_no, "startedAt": f"{_utc_hms()} GMT"}
+
+        try:
+            summary["market"] = await self.refresh_live_market_data(days_ahead=1, max_fc_events=85)
+
+            if self.external_config.get("xiCheckEnabled", True):
+                summary["lineups"] = await self.refresh_starting_xis()
+
+            await self._poll_polymarket()
+
+            # Broadcast a fresh tick + real-move steam detection to connected terminals.
+            await self.execute_tick_burst(manual=False)
+
+            if self.external_config.get("clvSnapshotEnabled", True):
+                summary["clv"] = self.snapshot_open_bets_clv()
+
+            if self.external_config.get("autoBetNowEnabled", True):
+                summary["betNow"] = await self.dispatch_bet_now_digest(auto=True, force=force)
+
+            summary["durationMs"] = int((time.perf_counter() - started) * 1000)
+            summary["completedAt"] = f"{_utc_hms()} GMT"
+            self.autopilot_last_run = summary["completedAt"]
+            self.autopilot_last_ts = time.time()
+            self.autopilot_last_summary = {
+                "cycle": cycle_no,
+                "startedAt": summary["startedAt"],
+                "completedAt": summary["completedAt"],
+                "durationMs": summary["durationMs"],
+                "market": summary.get("market", {}),
+                "lineups": {
+                    "status": (summary.get("lineups") or {}).get("status"),
+                    "eventsChecked": (summary.get("lineups") or {}).get("eventsChecked", 0),
+                    "lineupsConfirmed": (summary.get("lineups") or {}).get("lineupsConfirmed", 0),
+                    "newlyVerified": (summary.get("lineups") or {}).get("newlyVerified", 0),
+                },
+                "clv": {
+                    "enabled": (summary.get("clv") or {}).get("enabled", False),
+                    "updated": (summary.get("clv") or {}).get("updated", 0),
+                },
+                "betNow": {
+                    "sent": (summary.get("betNow") or {}).get("sent", False),
+                    "count": (summary.get("betNow") or {}).get("count", 0),
+                },
+            }
+
+            market = summary.get("market", {})
+            lineups = summary.get("lineups", {})
+            clv = summary.get("clv", {})
+            bet_now = summary.get("betNow", {})
+            self.log(
+                "AUTO",
+                "SCHEDULER",
+                f"Autopilot cycle #{cycle_no} complete in {summary['durationMs']}ms • {market.get('footballComFused', 0)} Football.com GH / "
+                f"{market.get('espnOddsMatched', 0)} ESPN DraftKings lines • {lineups.get('lineupsConfirmed', 0)} XIs • "
+                f"{clv.get('updated', 0)} CLV snapshots • {bet_now.get('count', 0)} Bet Now picks.",
+            )
+            await self.broadcast(
+                {
+                    "type": "autopilot",
+                    "autopilot": self.get_autopilot_telemetry(),
+                    "health": self.get_health_telemetry(),
+                }
+            )
+            return summary
+        finally:
+            self.autopilot_running_cycle = False
+
+    async def _autopilot_loop(self) -> None:
+        """Continuous background scheduler (default 60s cadence)."""
+        await asyncio.sleep(2.0)
+        # Let the one-time real-data bootstrap finish so the first autopilot cycle
+        # does not race the initial MLE training / free-feed sync.
+        try:
+            await asyncio.wait_for(self._bootstrap_done.wait(), timeout=45.0)
+        except asyncio.TimeoutError:
+            pass
+        while self.running:
+            started = time.time()
+            try:
+                if self.external_config.get("autopilotEnabled", True) and not self.paused:
+                    await self.run_autopilot_cycle()
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                self.log("ERROR", "AUTOPILOT", f"Autopilot cycle error: {exc}")
+
+            interval = max(15.0, float(self.external_config.get("autopilotIntervalSec", 60) or 60))
+            elapsed = time.time() - started
+            await asyncio.sleep(max(5.0, interval - elapsed))
+
+    async def maybe_run_autopilot(self) -> None:
+        """Best-effort serverless autopilot tick (Vercel has no long-lived background tasks)."""
+        if not self.external_config.get("autopilotEnabled", True):
+            return
+        interval = max(30.0, float(self.external_config.get("autopilotIntervalSec", 60) or 60))
+        if time.time() - self.autopilot_last_ts < interval * 0.9:
+            return
+        await self.run_autopilot_cycle()
+
+    def get_autopilot_telemetry(self) -> dict[str, Any]:
+        interval = max(15, int(float(self.external_config.get("autopilotIntervalSec", 60) or 60)))
+        elapsed = int(time.time() - self.autopilot_last_ts) if self.autopilot_last_ts else None
+        next_run = max(0, interval - elapsed) if elapsed is not None else 0
+        feed_keys = ("footballCom", "espnDraftKings", "espnLineups", "polymarket", "footballData")
+
+        def stamp(ts: float) -> str | None:
+            if not ts:
+                return None
+            return datetime.fromtimestamp(ts, timezone.utc).strftime("%H:%M:%S") + " GMT"
+
+        return {
+            "enabled": bool(self.external_config.get("autopilotEnabled", True)),
+            "running": bool(self.running),
+            "intervalSec": interval,
+            "cycles": self.autopilot_cycles,
+            "lastRun": self.autopilot_last_run,
+            "secondsSinceRun": elapsed,
+            "nextRunInSec": next_run,
+            "lastMarketRefresh": stamp(self.last_market_refresh_ts),
+            "lastXiCheck": stamp(self.last_xi_check_ts),
+            "lastClvSnapshot": stamp(self.last_clv_snapshot_ts),
+            "lastBetNowDispatch": self.last_betnow_dispatch,
+            "lastSummary": self.autopilot_last_summary,
+            "toggles": {
+                "autoBetNowEnabled": bool(self.external_config.get("autoBetNowEnabled", True)),
+                "autoSteamEnabled": bool(self.external_config.get("autoSteamEnabled", True)),
+                "xiCheckEnabled": bool(self.external_config.get("xiCheckEnabled", True)),
+                "clvSnapshotEnabled": bool(self.external_config.get("clvSnapshotEnabled", True)),
+            },
+            "feeds": {
+                k: {
+                    "status": self.live_connectors.get(k, {}).get("status", "CONNECTING"),
+                    "latencyMs": self.live_connectors.get(k, {}).get("latencyMs"),
+                    "lastFetch": self.live_connectors.get(k, {}).get("lastFetch"),
+                }
+                for k in feed_keys
+            },
+        }
 
     async def poll_external_connectors(self) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=6.0) as client:
@@ -968,25 +1469,33 @@ class RealtimeMissionEngine:
                 self.live_connectors["theOddsApi"]["status"] = "ERROR"
                 self.log("WARN", "ODDS-API", f"The Odds API error: {exc}")
 
-        # 4. API-Football v3 Lineups (if API key provided)
+        # 4. FREE ESPN /summary T-60m Starting XI verification (zero key required)
+        try:
+            await self.refresh_starting_xis()
+        except Exception as exc:
+            self.live_connectors["espnLineups"]["status"] = "OFFLINE_FALLBACK"
+            self.log("WARN", "ESPN-XI", f"ESPN /summary lineup poll skipped: {exc}")
+
+        # 5. Optional legacy API-Football v3 lineups (only when a key is present)
         af_key = self.external_config.get("apiFootballKey", "")
         if af_key:
             try:
                 af_res = await fetch_api_football_lineups(af_key)
                 self.live_connectors["apiFootball"] = {
-                    "name": "API-Football v3 (T-60m Lineups)",
+                    "name": "API-Football v3 (Optional Legacy Key)",
                     "status": af_res.get("status"),
                     "lastFetch": af_res.get("lastFetch"),
                     "latencyMs": af_res.get("latencyMs"),
                     "fixturesChecked": af_res.get("fixturesChecked", 0),
                     "lineupsConfirmed": af_res.get("lineupsConfirmed", 0),
+                    "feed": "OPTIONAL",
                 }
                 self.log("LIVE", "API-FOOTBALL", f"API-Football v3: checked {af_res.get('fixturesChecked',0)} fixtures, {af_res.get('lineupsConfirmed',0)} live XI confirmed.")
             except Exception as exc:
                 self.live_connectors["apiFootball"]["status"] = "ERROR"
                 self.log("WARN", "API-FOOTBALL", f"API-Football error: {exc}")
 
-        await self.broadcast({"type": "connectors", "liveConnectors": self.live_connectors})
+        await self.broadcast({"type": "connectors", "liveConnectors": self.live_connectors, "health": self.get_health_telemetry()})
         return self.live_connectors
 
     async def ingest_custom_json_url(self, url: str) -> dict[str, Any]:
@@ -1029,7 +1538,10 @@ class RealtimeMissionEngine:
         await asyncio.sleep(1.0)
         while self.running:
             try:
-                await self.poll_external_connectors()
+                # Full Autopilot Mode owns the free-feed cadence; the legacy 90s poller
+                # only runs as a fallback when autopilot is switched off.
+                if not self.external_config.get("autopilotEnabled", True):
+                    await self.poll_external_connectors()
                 await asyncio.sleep(90.0)
             except asyncio.CancelledError:
                 break

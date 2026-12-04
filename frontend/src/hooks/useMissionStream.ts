@@ -202,6 +202,12 @@ export function useMissionStream(soundEnabled: boolean): MissionStreamState {
               } else {
                 setHealth((prev) => (prev ? { ...prev, liveConnectors: msg.liveConnectors } : prev));
               }
+            } else if (msg.type === 'autopilot') {
+              if (msg.health) {
+                setHealth(msg.health);
+              } else if (msg.autopilot) {
+                setHealth((prev) => (prev ? { ...prev, autopilot: msg.autopilot } : prev));
+              }
             } else if (msg.type === 'ledger') {
               if (msg.ledgerSummary) setLedgerSummary(msg.ledgerSummary);
               if (msg.latestLog) {

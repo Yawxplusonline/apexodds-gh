@@ -258,7 +258,7 @@ export default function App() {
   };
 
   const handlePollExternal = async () => {
-    await fetch('/api/v1/connectors/poll', { method: 'POST' });
+    await fetch('/api/v1/autopilot/run', { method: 'POST' });
     await stream.refreshHealth();
   };
 
@@ -273,11 +273,11 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-terminal-bg text-slate-100">
+    <div className="min-h-screen flex flex-col bg-terminal-bg text-slate-100 overflow-x-hidden">
       {/* TOP REAL-TIME MISSION TELEMETRY STRIP */}
       <div className="bg-emerald-950/50 border-b border-emerald-500/30 px-4 sm:px-6 py-2">
-        <div className="max-w-[1600px] mx-auto flex flex-col md:flex-row md:items-center justify-between gap-2 text-[11px] font-mono">
-          <div className="flex flex-wrap items-center gap-2 text-emerald-300">
+        <div className="max-w-[1600px] mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-[11px] font-mono">
+          <div className="flex flex-wrap items-center gap-2 text-emerald-300 min-w-0">
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
                 stream.connected ? 'bg-emerald-400 animate-pulse-dot' : 'bg-rose-500'
@@ -287,7 +287,7 @@ export default function App() {
               {stream.connected ? 'LIVE WS ENGINE ONLINE' : 'RECONNECTING WS...'}
             </span>
             <span className="text-slate-500">|</span>
-            <span>
+            <span className="truncate max-w-full">
               {stream.health?.realDataStatus?.footballComLiveFixtures
                 ? `LIVE FOOTBALL.COM GH FUSED (${stream.health.realDataStatus.footballComLiveFixtures} Live Games • ${stream.health.realDataStatus.todayFixtures || 0} Today) + ${stream.health.realDataStatus.eplMatchesCount} EPL & ${stream.health.realDataStatus.gplMatchesCount} GPL Real MLE`
                 : 'Syncing Live Football.com GH Odds + Real 2026/27 EPL & GPL MLE...'}
@@ -355,12 +355,13 @@ export default function App() {
         </div>
       </div>
 
-      {/* SLIM STICKY HEADER & NAVIGATION */}
+      {/* TWO-ROW STICKY HEADER: ROW 1 = BRAND & TELEMETRY, ROW 2 = FULL-WIDTH SECTION NAV */}
       <header className="sticky top-0 z-30 bg-terminal-surface/95 backdrop-blur-md border-b border-terminal-border">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
-          <div className="flex flex-wrap items-center justify-between xl:justify-start gap-4">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 space-y-2.5">
+          {/* Header Row 1: Brand + Live Telemetry + Sync Burst */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-950/50 border border-emerald-400/30">
+              <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-950/50 border border-emerald-400/30 shrink-0">
                 <TrendingUp className="w-5 h-5 text-slate-950 stroke-[2.5]" />
               </div>
               <div>
@@ -368,7 +369,7 @@ export default function App() {
                   <h1 className="text-base sm:text-lg font-bold tracking-tight text-white">
                     ApexOdds <span className="text-emerald-400">GH</span>
                   </h1>
-                  <span className="hidden sm:inline-block text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-emerald-500/30">
+                  <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-emerald-500/30">
                     Quant v3.0
                   </span>
                 </div>
@@ -378,92 +379,95 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-800 text-xs font-mono">
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  stream.connected ? 'bg-emerald-400 animate-pulse-dot' : 'bg-rose-400'
-                }`}
-              />
-              <span className="text-emerald-400 font-semibold">{stream.fixtures.length || 21} Fixtures</span>
-              <span className="text-slate-600">•</span>
-              <span className="text-slate-300">
-                {(stream.health?.totalBooks || 1940).toLocaleString()} Books
-              </span>
-              <span className="text-slate-600 hidden sm:inline">•</span>
-              <span className="text-slate-400 hidden sm:inline">{secondsAgo}s ago</span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-800 text-xs font-mono">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    stream.connected ? 'bg-emerald-400 animate-pulse-dot' : 'bg-rose-400'
+                  }`}
+                />
+                <span className="text-emerald-400 font-semibold">{stream.fixtures.length || 21} Fixtures</span>
+                <span className="text-slate-600">•</span>
+                <span className="text-slate-300">
+                  {(stream.health?.totalBooks || 1940).toLocaleString()} Books
+                </span>
+                <span className="text-slate-600 hidden sm:inline">•</span>
+                <span className="text-slate-400 hidden sm:inline">{secondsAgo}s ago</span>
+              </div>
+
+              <button
+                onClick={handleForceSync}
+                className="px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-medium transition-all flex items-center gap-1.5 active:scale-95 shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncSpinning ? 'animate-spin' : ''}`} />
+                <span>Sync Burst</span>
+              </button>
             </div>
           </div>
 
-          {/* 6 Mission Tabs + Force Sync */}
-          <div className="flex items-center justify-between sm:justify-end gap-2 overflow-x-auto pb-0.5">
-            <div className="inline-flex p-1 rounded-lg bg-slate-900 border border-slate-800 gap-0.5">
-              {[
-                { id: 'betnow' as TabId, label: 'Bet Now', icon: Zap, badge: betNowCount, highlight: true },
-                { id: 'tips' as TabId, label: 'A+ Tips', icon: Award, badge: actionableTipsCount },
-                { id: 'safe' as TabId, label: 'Safe Picks', icon: ShieldCheck, badge: stream.safePicks?.todaySafeCount },
-                { id: 'matrix' as TabId, label: '+EV Matrix', icon: Table2, badge: filteredFixtures.length },
-                { id: 'radar' as TabId, label: 'Arb & Steam', icon: Flame, badge: stream.arbitrage.length },
-                { id: 'lab' as TabId, label: 'MLE & Backtest', icon: Calculator },
-                { id: 'ledger' as TabId, label: 'CLV Ledger', icon: BookOpenCheck, badge: stream.ledgerSummary?.openCount },
-                { id: 'architecture' as TabId, label: 'API & Alerts', icon: Server, badge: '5/5' },
-              ].map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                      active
-                        ? tab.highlight
-                          ? 'bg-emerald-500 text-slate-950 font-extrabold shadow-sm'
-                          : 'bg-slate-800 text-white shadow-sm'
-                        : tab.highlight
-                          ? 'text-emerald-300 hover:bg-emerald-500/15 font-semibold'
-                          : 'text-slate-400 hover:text-slate-200'
+          {/* Header Row 2: Full-Width Wrapping Section Bar (Every Section Always Visible) */}
+          <nav
+            aria-label="Mission sections"
+            className="pt-2 border-t border-terminal-border/70 flex flex-wrap items-center gap-1.5"
+          >
+            {[
+              { id: 'betnow' as TabId, label: 'Bet Now', icon: Zap, badge: betNowCount, highlight: true },
+              { id: 'tips' as TabId, label: 'A+ Tips', icon: Award, badge: actionableTipsCount },
+              { id: 'safe' as TabId, label: 'Safe Picks', icon: ShieldCheck, badge: stream.safePicks?.todaySafeCount },
+              { id: 'matrix' as TabId, label: '+EV Matrix', icon: Table2, badge: filteredFixtures.length },
+              { id: 'radar' as TabId, label: 'Arb & Steam', icon: Flame, badge: stream.arbitrage.length },
+              { id: 'lab' as TabId, label: 'MLE & Backtest', icon: Calculator },
+              { id: 'ledger' as TabId, label: 'CLV Ledger', icon: BookOpenCheck, badge: stream.ledgerSummary?.openCount },
+              { id: 'architecture' as TabId, label: 'API & Alerts', icon: Server, badge: '5/5' },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 whitespace-nowrap border ${
+                    active
+                      ? tab.highlight
+                        ? 'bg-emerald-500 text-slate-950 font-extrabold border-emerald-400 shadow-sm shadow-emerald-950/60'
+                        : 'bg-slate-800 text-white border-slate-600 shadow-sm'
+                      : tab.highlight
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20 font-semibold'
+                        : 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-800/80 hover:text-white'
+                  }`}
+                >
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      active && tab.highlight
+                        ? 'text-slate-950'
+                        : active || tab.highlight
+                          ? 'text-emerald-400'
+                          : 'text-slate-400'
                     }`}
-                  >
-                    <Icon
-                      className={`w-3.5 h-3.5 ${
+                  />
+                  <span>{tab.label}</span>
+                  {tab.badge !== undefined && tab.badge !== 0 && (
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] leading-none font-mono rounded ${
                         active && tab.highlight
-                          ? 'text-slate-950'
-                          : active || tab.highlight
-                            ? 'text-emerald-400'
-                            : 'text-slate-400'
+                          ? 'bg-slate-950/20 text-slate-950 font-bold'
+                          : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                       }`}
-                    />
-                    {tab.label}
-                    {tab.badge !== undefined && tab.badge !== 0 && (
-                      <span
-                        className={`px-1.5 py-0.2 text-[10px] font-mono rounded ${
-                          active && tab.highlight
-                            ? 'bg-slate-950/20 text-slate-950 font-bold'
-                            : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                        }`}
-                      >
-                        {tab.badge}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              onClick={handleForceSync}
-              className="px-3 py-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-medium transition-all flex items-center gap-1.5 active:scale-95 shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncSpinning ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Sync Burst</span>
-            </button>
-          </div>
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </header>
 
       {/* QUANTITATIVE RISK & FILTER CONTROL BAR */}
       <div className="bg-slate-950/80 border-b border-terminal-border">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
-          <div className="lg:col-span-2 flex flex-col gap-1">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-12 gap-3 items-center">
+          <div className="xl:col-span-2 flex flex-col gap-1">
             <label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
               Bankroll (GHS)
             </label>
@@ -480,7 +484,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="lg:col-span-2 flex flex-col gap-1">
+          <div className="xl:col-span-2 flex flex-col gap-1">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
                 Kelly Criterion
@@ -507,7 +511,7 @@ export default function App() {
             </select>
           </div>
 
-          <div className="lg:col-span-2 flex flex-col gap-1">
+          <div className="xl:col-span-2 flex flex-col gap-1">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
                 Min Edge
@@ -527,7 +531,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="lg:col-span-2 flex flex-col gap-1">
+          <div className="xl:col-span-2 flex flex-col gap-1">
             <label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
               Target Bookmaker (1,940)
             </label>
@@ -551,7 +555,7 @@ export default function App() {
             </select>
           </div>
 
-          <div className="lg:col-span-2 flex flex-col gap-1">
+          <div className="xl:col-span-2 flex flex-col gap-1">
             <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
               Lineup Verification
             </span>
@@ -567,7 +571,7 @@ export default function App() {
             </label>
           </div>
 
-          <div className="lg:col-span-2 flex flex-col gap-1">
+          <div className="xl:col-span-2 flex flex-col gap-1">
             <label className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
               Team / Venue / Book
             </label>

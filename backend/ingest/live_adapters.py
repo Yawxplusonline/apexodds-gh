@@ -1,8 +1,8 @@
 """
-Live External Data Adapters:
+Live External Data Adapters (zero API keys required):
   1. FREE Live ESPN Premier League Scoreboard & DraftKings Open/Current Odds (Shin 3-Way De-Vigged!)
-  2. The Odds API v4 (live Pinnacle / Betfair / Bet365 / global soccer odds + Shin de-vigging)
-  3. API-Football v3 (live T-60m Starting XI lineups & injury/suspension checks)
+  2. FREE ESPN public /summary endpoint -> automatic T-60m Starting XI lineup verification
+  3. Optional The Odds API v4 / API-Football v3 fallbacks (only used when a legacy key is present)
   4. Persistent JSON config store (backend/apexodds_config.json)
 """
 
@@ -62,7 +62,14 @@ def load_persisted_config() -> dict[str, Any]:
         "customJsonUrl": "",
         "alertMinEv": 8.0,
         "alertMinArbRoi": 2.0,
-        "autoAlertEnabled": False,
+        "autoAlertEnabled": True,
+        # Full Autopilot Mode defaults (zero manual keys required)
+        "autopilotEnabled": True,
+        "autopilotIntervalSec": 60,
+        "autoBetNowEnabled": True,
+        "autoSteamEnabled": True,
+        "xiCheckEnabled": True,
+        "clvSnapshotEnabled": True,
     }
     if CONFIG_PATH.exists():
         try:
@@ -223,6 +230,261 @@ async def fetch_espn_live_epl_odds(days_ahead: int = 5) -> dict[str, Any]:
         "lastFetch": _utc_hms(),
         "events": parsed,
     }
+
+
+# Leagues covered by the free ESPN /summary lineup poller.
+# ESPN publishes confirmed XIs on the public summary endpoint (no key, no auth) roughly T-60m.
+ESPN_LINEUP_LEAGUES: list[tuple[str, str]] = [
+    ("eng.1", "EPL"),
+    ("esp.1", "La Liga"),
+    ("gha.1", "Ghana Premier League"),
+    ("ita.1", "Serie A"),
+    ("ger.1", "Bundesliga"),
+    ("fra.1", "Ligue 1"),
+]
+
+
+def _parse_espn_roster_side(side: dict[str, Any]) -> dict[str, Any] | None:
+    """Extract a confirmed Starting XI (11 starters + formation) from one ESPN summary roster side."""
+    roster = side.get("roster") or []
+    if not roster:
+        return None
+    starters = [p for p in roster if p.get("starter") is True]
+    if len(starters) < 11:
+        return None
+
+    names: list[str] = []
+    for player in starters[:11]:
+        athlete = player.get("athlete") or {}
+        name = athlete.get("shortName") or athlete.get("displayName") or athlete.get("fullName") or ""
+        pos = (player.get("position") or {}).get("abbreviation") or ""
+        if name:
+            names.append(f"{name} ({pos})" if pos else str(name))
+
+    return {
+        "team": (side.get("team") or {}).get("displayName", ""),
+        "formation": side.get("formation") or "",
+        "startersCount": len(starters),
+        "starters": names,
+    }
+
+
+def parse_espn_summary_lineups(payload: dict[str, Any]) -> dict[str, Any]:
+    """Parse the public ESPN /summary payload into confirmed home/away Starting XIs."""
+    rosters = payload.get("rosters") or []
+    home_side = next((r for r in rosters if r.get("homeAway") == "home"), {})
+    away_side = next((r for r in rosters if r.get("homeAway") == "away"), {})
+
+    home_lineup = _parse_espn_roster_side(home_side)
+    away_lineup = _parse_espn_roster_side(away_side)
+    header = payload.get("header") or {}
+    competitions = header.get("competitions") or []
+    comp = competitions[0] if competitions else {}
+    status_type = ((comp.get("status") or {}).get("type") or {})
+
+    return {
+        "homeTeam": normalize_team_name((home_side.get("team") or {}).get("displayName", "")),
+        "awayTeam": normalize_team_name((away_side.get("team") or {}).get("displayName", "")),
+        "homeLineup": home_lineup,
+        "awayLineup": away_lineup,
+        "confirmed": bool(home_lineup and away_lineup),
+        "status": status_type.get("shortDetail", ""),
+    }
+
+
+async def fetch_espn_lineups(
+    leagues: list[str] | None = None,
+    window_before_min: int = 120,
+    window_after_min: int = 30,
+    max_events: int = 14,
+) -> dict[str, Any]:
+    """
+    ZERO-KEY automatic T-60m Starting XI verification.
+
+    Polls ESPN's public soccer scoreboards, selects fixtures inside the T-120m..T+30m
+    window, then calls the free `site.api.espn.com/.../summary?event=...` endpoint and
+    parses `rosters[].roster` for 11 confirmed starters + formation on each side.
+    """
+    t0 = time.perf_counter()
+    league_slugs = leagues or [slug for slug, _ in ESPN_LINEUP_LEAGUES]
+    now = datetime.now(timezone.utc)
+    date_codes = [now.strftime("%Y%m%d"), (now + timedelta(days=1)).strftime("%Y%m%d")]
+
+    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+        async def fetch_scoreboard(slug: str, dcode: str) -> tuple[str, list[dict[str, Any]]]:
+            try:
+                resp = await client.get(
+                    f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={dcode}",
+                    headers={"User-Agent": "ApexOddsGH/3.1"},
+                )
+                if resp.status_code == 200:
+                    return slug, resp.json().get("events", []) or []
+            except Exception:
+                pass
+            return slug, []
+
+        boards = await asyncio.gather(
+            *(fetch_scoreboard(slug, dcode) for slug in league_slugs for dcode in date_codes)
+        )
+
+    candidates: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for slug, events in boards:
+        for ev in events:
+            eid = str(ev.get("id", ""))
+            if not eid or eid in seen_ids:
+                continue
+            seen_ids.add(eid)
+            comp = (ev.get("competitions") or [{}])[0]
+            status_type = (comp.get("status") or ev.get("status") or {}).get("type", {}) or {}
+            if status_type.get("completed"):
+                continue
+            try:
+                kickoff = datetime.fromisoformat(str(ev.get("date", "")).replace("Z", "+00:00"))
+            except Exception:
+                continue
+            minutes_to = (kickoff - now).total_seconds() / 60.0
+            state = str(status_type.get("state", ""))
+            status_name = str(status_type.get("name", ""))
+            in_progress = state == "in" or status_name.startswith("STATUS_IN") or status_name in (
+                "STATUS_HALFTIME",
+                "STATUS_FIRST_HALF",
+                "STATUS_SECOND_HALF",
+            )
+            if not in_progress and not (-window_after_min <= minutes_to <= window_before_min):
+                continue
+
+            competitors = comp.get("competitors", [])
+            home_c = next((c for c in competitors if c.get("homeAway") == "home"), {})
+            away_c = next((c for c in competitors if c.get("homeAway") == "away"), {})
+            candidates.append(
+                {
+                    "eventId": eid,
+                    "leagueSlug": slug,
+                    "home": normalize_team_name(home_c.get("team", {}).get("displayName", "")),
+                    "away": normalize_team_name(away_c.get("team", {}).get("displayName", "")),
+                    "kickoffIso": str(ev.get("date", "")),
+                    "minutesToKickoff": round(minutes_to, 1),
+                    "status": status_type.get("shortDetail", ""),
+                    "inProgress": in_progress,
+                }
+            )
+
+    # Nearest kickoffs first; cap summary calls so a 60s autopilot cycle stays fast.
+    candidates.sort(key=lambda c: abs(float(c["minutesToKickoff"])))
+    candidates = candidates[:max_events]
+
+    semaphore = asyncio.Semaphore(6)
+    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+        async def fetch_summary(cand: dict[str, Any]) -> dict[str, Any]:
+            async with semaphore:
+                try:
+                    resp = await client.get(
+                        f"https://site.api.espn.com/apis/site/v2/sports/soccer/{cand['leagueSlug']}/summary?event={cand['eventId']}",
+                        headers={"User-Agent": "ApexOddsGH/3.1"},
+                    )
+                    if resp.status_code == 200:
+                        parsed = parse_espn_summary_lineups(resp.json())
+                        return {**cand, **parsed}
+                except Exception:
+                    pass
+                return {**cand, "homeLineup": None, "awayLineup": None, "confirmed": False}
+
+        lineups = await asyncio.gather(*(fetch_summary(c) for c in candidates))
+
+    ms = int((time.perf_counter() - t0) * 1000)
+    confirmed = [line for line in lineups if line.get("confirmed")]
+    return {
+        "status": "CONNECTED",
+        "provider": "ESPN Public /summary (zero key)",
+        "leaguesPolled": len(league_slugs),
+        "eventsChecked": len(candidates),
+        "lineupsConfirmed": len(confirmed),
+        "confirmedPairs": [
+            {
+                "eventId": line["eventId"],
+                "home": line.get("homeTeam", ""),
+                "away": line.get("awayTeam", ""),
+                "homeFormation": (line.get("homeLineup") or {}).get("formation", ""),
+                "awayFormation": (line.get("awayLineup") or {}).get("formation", ""),
+                "minutesToKickoff": line.get("minutesToKickoff"),
+            }
+            for line in confirmed
+        ],
+        "latencyMs": ms,
+        "lastFetch": _utc_hms(),
+        "lineups": lineups,
+    }
+
+
+def apply_espn_lineups_to_fixtures(
+    lineups: list[dict[str, Any]],
+    fixtures: list[dict[str, Any]],
+    fixture_map: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Apply confirmed ESPN Starting XIs to the mission matrix.
+
+    Returns one entry per newly-verified fixture so the engine can fire a single
+    `STARTING XI CONFIRMED` push notification (deduped by fixture id).
+    """
+    newly_verified: list[dict[str, Any]] = []
+
+    for item in lineups:
+        home_name = item.get("homeTeam") or item.get("home") or ""
+        away_name = item.get("awayTeam") or item.get("away") or ""
+        target = None
+        for f in fixtures:
+            if _fuzzy_match_team(home_name, f["home"]) and _fuzzy_match_team(away_name, f["away"]):
+                target = f
+                break
+        if target is None:
+            continue
+
+        home_lineup = item.get("homeLineup") or {}
+        away_lineup = item.get("awayLineup") or {}
+        minutes_to = float(item.get("minutesToKickoff") or 0.0)
+        target["xiSource"] = "ESPN /summary (free T-60m)"
+        target["xiPolledAt"] = _utc_hms()
+
+        if not item.get("confirmed"):
+            if not target.get("xiVerified"):
+                window = "LIVE" if item.get("inProgress") else f"T{minutes_to:+.0f}m"
+                target["xiDetail"] = f"ESPN T-60 XI poll ({window}) • lineups pending"
+            continue
+
+        was_verified = bool(target.get("xiVerified"))
+        home_formation = home_lineup.get("formation") or "XI"
+        away_formation = away_lineup.get("formation") or "XI"
+        target["xiVerified"] = True
+        target["xiConfirmedAt"] = _utc_hms()
+        target["xiHomeFormation"] = home_formation
+        target["xiAwayFormation"] = away_formation
+        target["xiHomeStarters"] = home_lineup.get("starters", [])
+        target["xiAwayStarters"] = away_lineup.get("starters", [])
+        target["xiDetail"] = (
+            f"XI CONFIRMED • ESPN {minutes_to:+.0f}m • "
+            f"{target['home']} {home_formation} ({home_lineup.get('startersCount', 0)}) vs "
+            f"{target['away']} {away_formation} ({away_lineup.get('startersCount', 0)})"
+        )
+        if fixture_map is not None:
+            fixture_map[target["id"]] = target
+        if not was_verified:
+            newly_verified.append(
+                {
+                    "fixtureId": target["id"],
+                    "fixture": f"{target['home']} vs {target['away']}",
+                    "league": target["league"],
+                    "kickoff": target["kickoff"],
+                    "homeFormation": home_formation,
+                    "awayFormation": away_formation,
+                    "homeStarters": home_lineup.get("starters", []),
+                    "awayStarters": away_lineup.get("starters", []),
+                    "minutesToKickoff": minutes_to,
+                }
+            )
+
+    return newly_verified
 
 
 def _reanchor_books_around_live_sharp(sharp_price: float) -> dict[str, float]:
@@ -393,7 +655,7 @@ def apply_espn_live_odds_to_fixtures(
 
 async def fetch_the_odds_api_epl(api_key: str) -> dict[str, Any]:
     if not api_key.strip():
-        return {"status": "KEY_REQUIRED", "events": [], "latencyMs": None, "lastFetch": _utc_hms()}
+        return {"status": "NOT_CONFIGURED (OPTIONAL)", "events": [], "latencyMs": None, "lastFetch": _utc_hms()}
 
     t0 = time.perf_counter()
     url = "https://api.the-odds-api.com/v4/sports/soccer_epl/odds"
@@ -486,7 +748,12 @@ def apply_odds_api_to_fixtures(events: list[dict[str, Any]], fixtures: list[dict
 
 async def fetch_api_football_lineups(api_key: str) -> dict[str, Any]:
     if not api_key.strip():
-        return {"status": "KEY_REQUIRED", "fixturesChecked": 0, "lineupsConfirmed": 0, "lastFetch": _utc_hms()}
+        return {
+            "status": "NOT_CONFIGURED (OPTIONAL — ESPN /summary is primary)",
+            "fixturesChecked": 0,
+            "lineupsConfirmed": 0,
+            "lastFetch": _utc_hms(),
+        }
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     t0 = time.perf_counter()

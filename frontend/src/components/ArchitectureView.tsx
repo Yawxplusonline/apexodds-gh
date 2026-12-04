@@ -3,12 +3,13 @@ import {
   Activity,
   BellRing,
   Check,
+  Clock,
   Globe,
-  KeyRound,
   Radio,
   RefreshCw,
   Send,
   Terminal,
+  Zap,
 } from 'lucide-react';
 import type { HealthTelemetry, WorkerLog } from '../types';
 
@@ -28,6 +29,8 @@ const ACCENT_MAP: Record<string, string> = {
   teal: 'text-teal-400 bg-teal-500/10 border-teal-500/30',
 };
 
+const STATUS_OK = new Set(['CONNECTED', 'LIVE', 'READY', 'READY (LEGACY)']);
+
 export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
   health,
   workerLogs,
@@ -35,28 +38,68 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
   onRefreshHealth,
   onToast,
 }) => {
-  const [oddsApiKey, setOddsApiKey] = useState<string>('');
-  const [apiFootballKey, setApiFootballKey] = useState<string>('');
   const [telegramBotToken, setTelegramBotToken] = useState<string>('');
   const [telegramChatId, setTelegramChatId] = useState<string>('');
   const [discordWebhookUrl, setDiscordWebhookUrl] = useState<string>('');
   const [alertMinEv, setAlertMinEv] = useState<number>(health?.externalConfig?.alertMinEv ?? 8.0);
   const [autoAlertEnabled, setAutoAlertEnabled] = useState<boolean>(
-    Boolean(health?.externalConfig?.autoAlertEnabled)
+    Boolean(health?.externalConfig?.autoAlertEnabled ?? true)
   );
   const [customUrl, setCustomUrl] = useState<string>('http://localhost:8000/api/v1/odds-matrix');
+
+  const [autopilotEnabled, setAutopilotEnabled] = useState<boolean>(
+    Boolean(health?.autopilot?.enabled ?? health?.externalConfig?.autopilotEnabled ?? true)
+  );
+  const [autopilotInterval, setAutopilotInterval] = useState<number>(
+    Number(health?.autopilot?.intervalSec ?? health?.externalConfig?.autopilotIntervalSec ?? 60)
+  );
+  const [autoBetNowEnabled, setAutoBetNowEnabled] = useState<boolean>(
+    Boolean(health?.autopilot?.toggles?.autoBetNowEnabled ?? true)
+  );
+  const [autoSteamEnabled, setAutoSteamEnabled] = useState<boolean>(
+    Boolean(health?.autopilot?.toggles?.autoSteamEnabled ?? true)
+  );
+  const [xiCheckEnabled, setXiCheckEnabled] = useState<boolean>(
+    Boolean(health?.autopilot?.toggles?.xiCheckEnabled ?? true)
+  );
+  const [clvSnapshotEnabled, setClvSnapshotEnabled] = useState<boolean>(
+    Boolean(health?.autopilot?.toggles?.clvSnapshotEnabled ?? true)
+  );
 
   const [polling, setPolling] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [testingAlert, setTestingAlert] = useState<boolean>(false);
+  const [runningAutopilot, setRunningAutopilot] = useState<boolean>(false);
 
   const handlePoll = async () => {
     setPolling(true);
     try {
       await onPollExternal();
-      onToast('Polled all live connectors (Polymarket, ESPN, The Odds API, API-Football).');
+      onToast('Polled free live feeds: Football.com GH, ESPN DraftKings, ESPN Starting XI, Polymarket.');
     } finally {
       setPolling(false);
+    }
+  };
+
+  const handleRunAutopilot = async () => {
+    setRunningAutopilot(true);
+    try {
+      const res = await fetch('/api/v1/autopilot/run', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Autopilot cycle failed');
+      await onRefreshHealth();
+      const summary = data.summary || {};
+      const market = summary.market || {};
+      const lineups = summary.lineups || {};
+      onToast(
+        `Autopilot cycle complete: ${market.footballComFused ?? 0} Football.com GH, ${
+          market.espnOddsMatched ?? 0
+        } ESPN lines, ${lineups.lineupsConfirmed ?? 0} XIs confirmed.`
+      );
+    } catch (err) {
+      onToast(`Autopilot: ${err instanceof Error ? err.message : 'Cycle failed'}`);
+    } finally {
+      setRunningAutopilot(false);
     }
   };
 
@@ -66,9 +109,13 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
       const payload: Record<string, unknown> = {
         alertMinEv,
         autoAlertEnabled,
+        autopilotEnabled,
+        autopilotIntervalSec: autopilotInterval,
+        autoBetNowEnabled,
+        autoSteamEnabled,
+        xiCheckEnabled,
+        clvSnapshotEnabled,
       };
-      if (oddsApiKey.trim()) payload.oddsApiKey = oddsApiKey.trim();
-      if (apiFootballKey.trim()) payload.apiFootballKey = apiFootballKey.trim();
       if (telegramBotToken.trim()) payload.telegramBotToken = telegramBotToken.trim();
       if (telegramChatId.trim()) payload.telegramChatId = telegramChatId.trim();
       if (discordWebhookUrl.trim()) payload.discordWebhookUrl = discordWebhookUrl.trim();
@@ -80,7 +127,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
       });
       if (!res.ok) throw new Error('Failed to save configuration');
       await onRefreshHealth();
-      onToast('Saved live API keys & alert rules to backend/apexodds_config.json.');
+      onToast('Saved Autopilot scheduler, alert rules & push channels (zero API keys required).');
     } catch (err) {
       onToast(`Config error: ${err instanceof Error ? err.message : 'Failed'}`);
     } finally {
@@ -95,7 +142,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
       const data = await res.json();
       await onRefreshHealth();
       if (data.dispatch?.mode === 'LOCAL_ONLY') {
-        onToast('Test alert logged in-app (add Telegram Bot Token or Discord Webhook above for external push).');
+        onToast('Test alert logged in-app (add Telegram Bot Token or Discord Webhook for external push).');
       } else if (data.dispatch?.sent) {
         onToast('Test alert DELIVERED to configured Telegram / Discord channel!');
       } else {
@@ -123,20 +170,21 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
   };
 
   const fc = health?.liveConnectors?.footballCom;
+  const espnDk = health?.liveConnectors?.espnDraftKings;
+  const espnXi = health?.liveConnectors?.espnLineups;
   const poly = health?.liveConnectors?.polymarket;
-  const espn = health?.liveConnectors?.espn;
-  const oddsApi = health?.liveConnectors?.theOddsApi;
-  const apiFootball = health?.liveConnectors?.apiFootball;
+  const footballData = health?.liveConnectors?.footballData;
   const extCfg = health?.externalConfig || {};
+  const ap = health?.autopilot;
 
   return (
     <div className="space-y-5">
-      {/* LIVE ADAPTER STATUS CARDS */}
+      {/* LIVE FREE-FEED ADAPTER STATUS CARDS (ZERO API KEYS) */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3.5">
         {[
           {
             title: 'Football.com GH Live',
-            status: fc?.status || 'STANDBY',
+            status: fc?.status || 'CONNECTING',
             latency: fc?.latencyMs,
             metric: `${fc?.ingestedCount ?? 0} fused (${fc?.totalTodayAvailable ?? 0} today)`,
             sub: `${fc?.totalUpcomingAvailable ?? 0} live upcoming on football.com/gh`,
@@ -144,48 +192,44 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
             color: 'border-emerald-400/50',
           },
           {
+            title: 'ESPN DraftKings Odds',
+            status: espnDk?.status || 'CONNECTING',
+            latency: espnDk?.latencyMs,
+            metric: `${espnDk?.oddsEventsCount ?? 0} priced lines`,
+            sub: `${espnDk?.matchedFixtures ?? 0} matched to matrix • Shin de-vig`,
+            icon: Radio,
+            color: 'border-sky-500/30',
+          },
+          {
+            title: 'ESPN T-60m Starting XI',
+            status: espnXi?.status || 'CONNECTING',
+            latency: espnXi?.latencyMs,
+            metric: `${espnXi?.lineupsConfirmed ?? 0} XIs confirmed`,
+            sub: `${espnXi?.eventsChecked ?? 0} fixtures polled • free /summary`,
+            icon: Activity,
+            color: 'border-amber-500/30',
+          },
+          {
             title: 'Polymarket Gamma CLOB',
-            status: poly?.status || 'STANDBY',
+            status: poly?.status || 'CONNECTING',
             latency: poly?.latencyMs,
             metric: `${poly?.marketsFound ?? 0} active markets`,
             sub: `Last: ${poly?.lastFetch || 'Pending'}`,
             icon: Globe,
-            color: 'border-sky-500/30',
-          },
-          {
-            title: 'ESPN Soccer Scoreboard',
-            status: espn?.status || 'STANDBY',
-            latency: espn?.latencyMs,
-            metric: `${espn?.eventsFound ?? 0} EPL events`,
-            sub: `Last: ${espn?.lastFetch || 'Pending'}`,
-            icon: Radio,
             color: 'border-emerald-500/30',
           },
           {
-            title: 'The Odds API v4 (Sharp)',
-            status: oddsApi?.status || 'KEY_REQUIRED',
-            latency: oddsApi?.latencyMs,
-            metric: extCfg.oddsApiKeySet
-              ? `${oddsApi?.eventsCount ?? 0} events (${oddsApi?.requestsRemaining ?? '?'} rem)`
-              : 'Add API Key below',
-            sub: 'Live Pinnacle / Betfair / Bet365',
-            icon: KeyRound,
+            title: 'Football-Data.co.uk',
+            status: footballData?.status || 'CONNECTING',
+            latency: footballData?.latencyMs,
+            metric: `${footballData?.matchesLoaded ?? 0} matches loaded`,
+            sub: footballData?.source || 'Historic closing odds (free CSV)',
+            icon: Clock,
             color: 'border-purple-500/30',
-          },
-          {
-            title: 'API-Football v3 (XI Gate)',
-            status: apiFootball?.status || 'KEY_REQUIRED',
-            latency: apiFootball?.latencyMs,
-            metric: extCfg.apiFootballKeySet
-              ? `${apiFootball?.lineupsConfirmed ?? 0} XI confirmed`
-              : 'Add API Key below',
-            sub: 'Live T-60m Lineups & Injuries',
-            icon: Activity,
-            color: 'border-amber-500/30',
           },
         ].map((card) => {
           const Icon = card.icon;
-          const isOk = card.status === 'CONNECTED' || card.status === 'READY';
+          const isOk = STATUS_OK.has(String(card.status));
           return (
             <div key={card.title} className={`bg-terminal-card border ${card.color} rounded-xl p-4 space-y-2`}>
               <div className="flex items-center justify-between gap-2">
@@ -210,7 +254,118 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
         })}
       </div>
 
-      {/* LIVE API KEYS & TELEGRAM / DISCORD PUSH ALERTS CONFIGURATION */}
+      {/* FULL AUTOPILOT SCHEDULER */}
+      <div className="bg-terminal-card border border-emerald-500/40 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-emerald-400" />
+            <div>
+              <h2 className="text-sm font-bold text-white">Full Autopilot Scheduler</h2>
+              <p className="text-[11px] text-slate-400">
+                Continuous {ap?.intervalSec ?? autopilotInterval}s cycle — free odds refresh, T-60m Starting XI gate,
+                CLV snapshots, Bet Now &amp; Steam push. No API keys required.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className={`px-2 py-1 rounded text-[10px] font-mono font-bold border ${
+                ap?.enabled
+                  ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                  : 'bg-slate-800 text-slate-300 border-slate-700'
+              }`}
+            >
+              {ap?.enabled ? '● AUTOPILOT ACTIVE' : '○ AUTOPILOT PAUSED'}
+            </span>
+            <button
+              onClick={handleRunAutopilot}
+              disabled={runningAutopilot}
+              className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold flex items-center gap-1.5"
+            >
+              <Zap className={`w-3.5 h-3.5 ${runningAutopilot ? 'animate-pulse' : ''}`} />
+              {runningAutopilot ? 'Running...' : 'Run Cycle Now'}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          {[
+            { label: 'Cycles', value: `${ap?.cycles ?? 0}` },
+            { label: 'Last Run', value: ap?.lastRun || 'Pending' },
+            { label: 'Next Run', value: `${ap?.nextRunInSec ?? 0}s` },
+            { label: 'Last Odds Refresh', value: ap?.lastMarketRefresh || '—' },
+            { label: 'Last XI Poll', value: ap?.lastXiCheck || '—' },
+            { label: 'Last CLV Snapshot', value: ap?.lastClvSnapshot || '—' },
+          ].map((item) => (
+            <div key={item.label} className="bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2">
+              <div className="text-[9px] uppercase tracking-wider text-slate-500 font-mono">{item.label}</div>
+              <div className="text-[11px] font-mono text-emerald-300 truncate">{item.value}</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs font-mono pt-2 border-t border-slate-800">
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+            <input
+              type="checkbox"
+              checked={autopilotEnabled}
+              onChange={(e) => setAutopilotEnabled(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            Autopilot Enabled
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+            <input
+              type="checkbox"
+              checked={autoBetNowEnabled}
+              onChange={(e) => setAutoBetNowEnabled(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            Auto Bet Now Digest
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+            <input
+              type="checkbox"
+              checked={autoSteamEnabled}
+              onChange={(e) => setAutoSteamEnabled(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            Auto Steam Alerts
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+            <input
+              type="checkbox"
+              checked={xiCheckEnabled}
+              onChange={(e) => setXiCheckEnabled(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            ESPN T-60m XI Gate
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+            <input
+              type="checkbox"
+              checked={clvSnapshotEnabled}
+              onChange={(e) => setClvSnapshotEnabled(e.target.checked)}
+              className="accent-emerald-500"
+            />
+            Auto CLV Snapshot
+          </label>
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-400">Interval (s):</span>
+            <input
+              type="number"
+              step={15}
+              min={15}
+              max={3600}
+              value={autopilotInterval}
+              onChange={(e) => setAutopilotInterval(parseInt(e.target.value, 10) || 60)}
+              className="w-20 px-2 py-1 bg-slate-950 border border-slate-700 rounded text-white text-xs"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* PUSH ALERTS CONFIGURATION */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         <div className="xl:col-span-7 bg-terminal-card border border-emerald-500/30 rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -218,11 +373,12 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
               <div className="flex items-center gap-2">
                 <BellRing className="w-4 h-4 text-emerald-400" />
                 <h2 className="text-sm font-bold text-white">
-                  Live Odds Keys &amp; Instant Telegram / Discord Push Alerts
+                  Instant Telegram / Discord Push Alerts &amp; Autopilot Rules
                 </h2>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Persisted locally to <code className="font-mono text-emerald-400">backend/apexodds_config.json</code>. Leave blank to keep existing keys.
+                Persisted locally to <code className="font-mono text-emerald-400">backend/apexodds_config.json</code>.
+                Odds &amp; lineup feeds are 100% free public APIs — no keys to paste.
               </p>
             </div>
             <button
@@ -231,37 +387,11 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
               className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-mono font-semibold flex items-center gap-1.5"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${polling ? 'animate-spin' : ''}`} />
-              Poll Live APIs
+              Poll Free Feeds
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div>
-              <label className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
-                The Odds API v4 Key {extCfg.oddsApiKeySet && <span className="text-emerald-400">(Saved)</span>}
-              </label>
-              <input
-                type="password"
-                value={oddsApiKey}
-                onChange={(e) => setOddsApiKey(e.target.value)}
-                placeholder="Paste free/pro key from the-odds-api.com"
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none rounded-lg font-mono text-xs text-white"
-              />
-            </div>
-
-            <div>
-              <label className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
-                API-Football v3 Key {extCfg.apiFootballKeySet && <span className="text-emerald-400">(Saved)</span>}
-              </label>
-              <input
-                type="password"
-                value={apiFootballKey}
-                onChange={(e) => setApiFootballKey(e.target.value)}
-                placeholder="Paste key from api-football.com"
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:outline-none rounded-lg font-mono text-xs text-white"
-              />
-            </div>
-
             <div>
               <label className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
                 Telegram Bot Token {extCfg.telegramConfigured && <span className="text-emerald-400">(Configured)</span>}
@@ -311,7 +441,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                   onChange={(e) => setAutoAlertEnabled(e.target.checked)}
                   className="accent-emerald-500"
                 />
-                Auto-Push Steam Alerts
+                Push Steam + Bet Now Alerts
               </label>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-400">Min EV%:</span>
@@ -357,7 +487,8 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
             <div className="bg-slate-950 border border-slate-900 rounded-lg p-3 space-y-2 max-h-48 overflow-y-auto font-mono text-[11px]">
               {(health?.alertHistory || []).length === 0 ? (
                 <div className="text-slate-500">
-                  No alerts dispatched yet. Click &quot;Send Test Alert&quot; or &quot;Push Alert&quot; on any A+ Tip.
+                  No alerts dispatched yet. Autopilot will push Starting XIs, Steam moves and Bet Now digests
+                  automatically once channels are configured.
                 </div>
               ) : (
                 (health?.alertHistory || []).map((a) => (
@@ -377,7 +508,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
 
           <div className="bg-terminal-card border border-terminal-border rounded-xl p-4 space-y-2.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Custom FastAPI / Scraper JSON Bridge
+              Custom FastAPI / Scraper JSON Bridge (Optional)
             </h3>
             <div className="flex gap-2">
               <input
@@ -448,7 +579,7 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
           <div className="flex items-center gap-2">
             <Terminal className="w-4 h-4 text-emerald-400" />
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Live FastAPI WebSocket, MLE &amp; Ingestion Worker Stream
+              Live FastAPI WebSocket, Autopilot, MLE &amp; Ingestion Worker Stream
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-500">
@@ -460,13 +591,15 @@ export const ArchitectureView: React.FC<ArchitectureViewProps> = ({
             const levelColor =
               entry.level === 'STEAM'
                 ? 'text-amber-400'
-                : entry.level === 'LIVE' || entry.level === 'MLE'
+                : entry.level === 'LIVE' || entry.level === 'MLE' || entry.level === 'AUTO'
                   ? 'text-sky-400'
                   : entry.level === 'EXEC' || entry.level === 'CLV' || entry.level === 'ALERT'
                     ? 'text-purple-400'
-                    : entry.level === 'WARN' || entry.level === 'ERROR'
-                      ? 'text-rose-400'
-                      : 'text-emerald-400';
+                    : entry.level === 'LINEUP'
+                      ? 'text-emerald-300'
+                      : entry.level === 'WARN' || entry.level === 'ERROR'
+                        ? 'text-rose-400'
+                        : 'text-emerald-400';
             return (
               <div key={entry.id} className="leading-relaxed">
                 <span className="text-slate-600">[{entry.ts}]</span>{' '}

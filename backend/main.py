@@ -22,6 +22,7 @@ from storage import MissionLedger
 
 engine = RealtimeMissionEngine()
 ledger = MissionLedger()
+engine.attach_ledger(ledger)
 IS_VERCEL = bool(os.environ.get("VERCEL"))
 
 
@@ -118,6 +119,13 @@ class ConnectorConfigRequest(BaseModel):
     alertMinEv: float | None = None
     alertMinArbRoi: float | None = None
     autoAlertEnabled: bool | None = None
+    # Full Autopilot Mode controls
+    autopilotEnabled: bool | None = None
+    autopilotIntervalSec: float | None = Field(None, ge=15.0, le=3600.0)
+    autoBetNowEnabled: bool | None = None
+    autoSteamEnabled: bool | None = None
+    xiCheckEnabled: bool | None = None
+    clvSnapshotEnabled: bool | None = None
 
 
 class PushTipAlertRequest(BaseModel):
@@ -128,6 +136,15 @@ class PushTipAlertRequest(BaseModel):
 class BetNowDigestRequest(BaseModel):
     bankrollGhs: float = 10000.0
     onlyRealLive: bool = False
+
+
+class AutopilotControlRequest(BaseModel):
+    enabled: bool | None = None
+    intervalSec: float | None = Field(None, ge=15.0, le=3600.0)
+    autoBetNowEnabled: bool | None = None
+    autoSteamEnabled: bool | None = None
+    xiCheckEnabled: bool | None = None
+    clvSnapshotEnabled: bool | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +197,8 @@ async def websocket_mission_stream(ws: WebSocket):
 async def get_mission_state(tick: bool = Query(False)) -> dict[str, Any]:
     if IS_VERCEL and not engine._real_bootstrapped:
         await engine.ensure_real_data_loaded()
+    if IS_VERCEL:
+        await engine.maybe_run_autopilot()
     changed_ids: list[str] = []
     new_steam = None
     if tick and not engine.paused:
@@ -470,6 +489,51 @@ async def get_health() -> dict[str, Any]:
 async def poll_connectors_now() -> dict[str, Any]:
     connectors = await engine.poll_external_connectors()
     return {"ok": True, "liveConnectors": connectors}
+
+
+# ---------------------------------------------------------------------------
+# Full Autopilot Scheduler: status, manual cycle & live controls
+# ---------------------------------------------------------------------------
+@app.get("/api/v1/autopilot")
+async def get_autopilot_status() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "autopilot": engine.get_autopilot_telemetry(),
+        "liveConnectors": engine.live_connectors,
+    }
+
+
+@app.post("/api/v1/autopilot/run")
+async def run_autopilot_now() -> dict[str, Any]:
+    if IS_VERCEL and not engine._real_bootstrapped:
+        await engine.ensure_real_data_loaded()
+    summary = await engine.run_autopilot_cycle(force=True)
+    return {
+        "ok": True,
+        "summary": summary,
+        "autopilot": engine.get_autopilot_telemetry(),
+        "health": engine.get_health_telemetry(),
+    }
+
+
+@app.post("/api/v1/autopilot/control")
+async def control_autopilot(req: AutopilotControlRequest) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    data = req.model_dump(exclude_none=True)
+    if "enabled" in data:
+        updates["autopilotEnabled"] = data["enabled"]
+    if "intervalSec" in data:
+        updates["autopilotIntervalSec"] = data["intervalSec"]
+    for key in ("autoBetNowEnabled", "autoSteamEnabled", "xiCheckEnabled", "clvSnapshotEnabled"):
+        if key in data:
+            updates[key] = data[key]
+    engine.update_config(updates)
+    engine.log(
+        "AUTO",
+        "SCHEDULER",
+        f"Autopilot controls updated: {', '.join(f'{k}={v}' for k, v in updates.items()) or 'no changes'}.",
+    )
+    return {"ok": True, "autopilot": engine.get_autopilot_telemetry(), "health": engine.get_health_telemetry()}
 
 
 @app.post("/api/v1/connectors/config")

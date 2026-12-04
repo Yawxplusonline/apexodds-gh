@@ -229,6 +229,34 @@ export interface ArchitectureGroup {
   sampleBooks: string[];
 }
 
+export interface AutopilotFeedStatus {
+  status: string;
+  latencyMs?: number | null;
+  lastFetch?: string | null;
+}
+
+export interface AutopilotTelemetry {
+  enabled: boolean;
+  running: boolean;
+  intervalSec: number;
+  cycles: number;
+  lastRun: string | null;
+  secondsSinceRun: number | null;
+  nextRunInSec: number;
+  lastMarketRefresh: string | null;
+  lastXiCheck: string | null;
+  lastClvSnapshot: string | null;
+  lastBetNowDispatch: string | null;
+  lastSummary: Record<string, any>;
+  toggles: {
+    autoBetNowEnabled: boolean;
+    autoSteamEnabled: boolean;
+    xiCheckEnabled: boolean;
+    clvSnapshotEnabled: boolean;
+  };
+  feeds: Record<string, AutopilotFeedStatus>;
+}
+
 export interface HealthTelemetry {
   status: string;
   uptimeSeconds: number;
@@ -253,6 +281,7 @@ export interface HealthTelemetry {
   architectureGroups: ArchitectureGroup[];
   liveConnectors: Record<string, any>;
   externalConfig: Record<string, any>;
+  autopilot?: AutopilotTelemetry;
   alertHistory?: AlertHistoryEntry[];
 }
 
