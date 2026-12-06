@@ -116,6 +116,7 @@ async def fetch_espn_live_epl_odds(days_ahead: int = 5) -> dict[str, Any]:
         ("ger.1", "Bundesliga (Live Today)"),
         ("ita.1", "Serie A (Live Today)"),
         ("fra.1", "Ligue 1 (Live Today)"),
+        ("gha.1", "Ghana Premier League (Live)"),
     ):
         targets.append((slug, lbl, today_code))
 
@@ -544,6 +545,14 @@ def apply_espn_live_odds_to_fixtures(
 
         if found_fixture is not None:
             f = found_fixture
+            if ev.get("date"):
+                f["startTimeIso"] = ev["date"]
+            if ev.get("completed"):
+                f["completed"] = True
+                f["liveStatus"] = f"FT {ev['homeScore']}-{ev['awayScore']}"
+                f["isToday"] = False
+                continue
+
             mkt = f["market"]
             applied_any = False
 
@@ -598,13 +607,11 @@ def apply_espn_live_odds_to_fixtures(
                 applied_any = True
 
             if applied_any:
+                f["completed"] = False
                 f["liveMarketSource"] = f"LIVE ESPN/{ev['provider']} (Shin De-Vig)"
                 f["liveStatus"] = ev["status"]
                 f["isToday"] = bool(ev.get("isToday"))
                 matched += 1
-            elif ev.get("completed"):
-                f["liveStatus"] = f"FT {ev['homeScore']}-{ev['awayScore']}"
-                f["isToday"] = False
         elif ev.get("isToday") and not ev.get("completed") and shin and o["homeClose"] and o["awayClose"]:
             # Dynamically append today's live non-EPL match (e.g. La Liga Real Sociedad vs Real Madrid, Barcelona vs Atletico)
             fid = f"live-{ev['leagueSlug'].replace('.', '-')}-{ev['id']}"
@@ -645,6 +652,8 @@ def apply_espn_live_odds_to_fixtures(
                 "lastTickDir": "flat",
                 "liveMarketSource": f"LIVE ESPN/{ev['provider']} (Shin De-Vig)",
                 "liveStatus": ev["status"],
+                "startTimeIso": ev.get("date", ""),
+                "completed": False,
                 "mleCalibrated": False,
                 "mleSourceReal": False,
             }

@@ -213,6 +213,11 @@ async def fetch_football_com_gh_events(max_events: int = 85) -> dict[str, Any]:
                 continue
             seen_ids.add(eid)
 
+            est_ms = int(ev.get("estimateStartTime") or 0)
+            now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+            if est_ms > 0 and now_ms >= est_ms + (105 * 60 * 1000):
+                continue
+
             mkts = _extract_football_com_markets(ev.get("markets") or [])
             if not mkts["1x2"].get("home") or not mkts["1x2"].get("away"):
                 continue
@@ -463,6 +468,8 @@ def fuse_football_com_events(
 
         if existing is not None:
             existing["kickoff"] = ev["kickoff"]
+            existing["estimateStartTime"] = int(ev.get("estimateStartTime") or 0)
+            existing["completed"] = False
             existing["isToday"] = ev["isToday"]
             existing["market"] = best_pick["market"]
             existing["oppositeMarket"] = best_pick["oppositeMarket"]
@@ -496,6 +503,8 @@ def fuse_football_com_events(
                 "away": away,
                 "venue": ev["category"] or "Official Venue",
                 "kickoff": ev["kickoff"],
+                "estimateStartTime": int(ev.get("estimateStartTime") or 0),
+                "completed": False,
                 "isToday": ev["isToday"],
                 "market": best_pick["market"],
                 "oppositeMarket": best_pick["oppositeMarket"],

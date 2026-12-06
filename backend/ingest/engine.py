@@ -10,7 +10,7 @@ import copy
 import random
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -445,40 +445,84 @@ class RealtimeMissionEngine:
         self.dataset_is_real[lk] = True
         return self.train_mle_for_league(lk, xi_decay=xi_decay, apply_to_matrix=True)
 
+    @staticmethod
+    def _parse_kickoff_utc(fixture: dict[str, Any], ref_utc: datetime) -> datetime | None:
+        est_ms = fixture.get("estimateStartTime")
+        if isinstance(est_ms, (int, float)) and est_ms > 0:
+            try:
+                return datetime.fromtimestamp(float(est_ms) / 1000.0, tz=timezone.utc)
+            except Exception:
+                pass
+
+        iso_str = str(fixture.get("startTimeIso") or "").strip()
+        if iso_str:
+            try:
+                return datetime.fromisoformat(iso_str.replace("Z", "+00:00")).astimezone(timezone.utc)
+            except Exception:
+                pass
+
+        ko = str(fixture.get("kickoff", ""))
+        months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        tokens = ko.replace(",", " ").split()
+        for idx, tok in enumerate(tokens):
+            if tok in months and idx + 1 < len(tokens):
+                day_tok = tokens[idx + 1]
+                time_tok = next((t for t in tokens[idx + 2 :] if ":" in t), "23:59")
+                try:
+                    year = ref_utc.year
+                    parsed_m = months.index(tok) + 1
+                    if ref_utc.month == 12 and parsed_m == 1:
+                        year += 1
+                    elif ref_utc.month == 1 and parsed_m == 12:
+                        year -= 1
+                    dt = datetime.strptime(f"{tok} {day_tok} {year} {time_tok}", "%b %d %Y %H:%M")
+                    return dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    pass
+        return None
+
     def _prune_expired_fixtures(self) -> int:
         """
-        Remove static/historical fixtures whose kickoff date has already passed
-        so Bet Now, A+ Tips, and the Matrix only display today's & upcoming matches.
+        Remove finished matches (FT / completed=True / >105m past kickoff) and past-day fixtures
+        so every section only displays active upcoming or currently-in-play today matches.
         """
-        today_utc = datetime.now(timezone.utc).date()
+        now_utc = datetime.now(timezone.utc)
+        today_utc = now_utc.date()
         kept: list[dict[str, Any]] = []
         removed = 0
+
         for f in self.fixtures:
-            # Never prune live Football.com GH upcoming events
-            if f.get("footballCom") or f.get("isToday"):
-                kept.append(f)
-                continue
-            ko = str(f.get("kickoff", ""))
-            # Parse patterns like 'Tue Dec 1, 20:00 GMT' or 'Wed Dec 2, 19:30 GMT'
-            parsed_date = None
-            for part in ko.split(","):
-                part = part.strip()
-                tokens = part.split()
-                if len(tokens) >= 3 and tokens[1] in ("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"):
-                    try:
-                        dt = datetime.strptime(f"{tokens[1]} {tokens[2]} {today_utc.year}", "%b %d %Y").date()
-                        parsed_date = dt
-                        break
-                    except ValueError:
-                        pass
-            if parsed_date is not None and parsed_date < today_utc:
+            if f.get("completed"):
                 removed += 1
                 continue
+
+            status_u = str(f.get("liveStatus") or "").strip().upper()
+            if (
+                status_u.startswith("FT")
+                or status_u in {"FINAL", "FULL TIME", "AET", "PEN", "PENALTIES", "ENDED", "FINISHED", "POSTPONED", "CANCELLED"}
+            ):
+                removed += 1
+                continue
+
+            kickoff_dt = self._parse_kickoff_utc(f, now_utc)
+            if kickoff_dt is not None:
+                if now_utc >= kickoff_dt + timedelta(minutes=105):
+                    removed += 1
+                    continue
+                if kickoff_dt.date() < today_utc:
+                    removed += 1
+                    continue
+
             kept.append(f)
 
         if removed > 0:
             self.fixtures = kept
             self.fixture_map = {f["id"]: f for f in self.fixtures}
+            active_ids = set(self.fixture_map.keys())
+            self.steam_alerts = deque(
+                [st for st in self.steam_alerts if st.get("matchId") in active_ids],
+                maxlen=60,
+            )
         return removed
 
     def _seed_initial_logs_and_steam(self) -> None:
@@ -644,8 +688,14 @@ class RealtimeMissionEngine:
         ev_all = round(calculate_ev_pct(p_true, best_all_odds), 2)
         ev_gcg = round(calculate_ev_pct(p_true, best_gcg_odds), 2)
 
-        today_tag = datetime.now(timezone.utc).strftime("%b ") + str(datetime.now(timezone.utc).day)
-        is_today = bool(fixture.get("isToday")) or (today_tag in fixture.get("kickoff", ""))
+        now_utc = datetime.now(timezone.utc)
+        ko_dt = self._parse_kickoff_utc(fixture, now_utc)
+        today_tag = now_utc.strftime("%b ") + str(now_utc.day)
+        is_today = (
+            False
+            if fixture.get("completed")
+            else (ko_dt.date() == now_utc.date() if ko_dt is not None else (bool(fixture.get("isToday")) or (today_tag in fixture.get("kickoff", ""))))
+        )
 
         return {
             "id": fixture["id"],
@@ -694,6 +744,7 @@ class RealtimeMissionEngine:
         }
 
     def get_matrix_snapshot(self) -> list[dict[str, Any]]:
+        self._prune_expired_fixtures()
         return [self._compute_best_prices(f) for f in self.fixtures]
 
     def get_consensus_tips(
@@ -713,6 +764,7 @@ class RealtimeMissionEngine:
         )
 
     def get_safe_picks(self, min_win_prob: float = 0.68) -> dict[str, Any]:
+        self._prune_expired_fixtures()
         return build_safe_picks(self.fixtures, min_win_prob=min_win_prob)
 
     def get_under25_picks(
@@ -720,6 +772,7 @@ class RealtimeMissionEngine:
         bankroll_ghs: float = 10000.0,
         kelly_mult: float = 0.25,
     ) -> dict[str, Any]:
+        self._prune_expired_fixtures()
         return build_under25_picks(
             self.fixtures,
             steam_alerts=list(self.steam_alerts),
@@ -913,6 +966,7 @@ class RealtimeMissionEngine:
         self.tick_count += 1
         self.last_sync_ts = time.time()
 
+        self._prune_expired_fixtures()
         num_fixtures_to_move = 6 if manual else random.randint(2, 4)
         chosen_fixtures = random.sample(self.fixtures, min(num_fixtures_to_move, len(self.fixtures)))
         changed_ids: list[str] = []
@@ -1084,6 +1138,7 @@ class RealtimeMissionEngine:
             for ev in espn_odds["events"]:
                 espn_by_pair[(ev["home"].lower(), ev["away"].lower())] = ev
             matched = apply_espn_live_odds_to_fixtures(espn_odds["events"], self.fixtures, self.fixture_map)
+            self._prune_expired_fixtures()
             summary["espnEvents"] = espn_odds["eventsFound"]
             summary["espnOddsMatched"] = matched
 
