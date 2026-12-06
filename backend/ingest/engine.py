@@ -41,6 +41,7 @@ from ingest.notifier import AlertNotifier
 from quant import (
     blend_true_probability,
     build_safe_picks,
+    build_under25_picks,
     calculate_ev_pct,
     detect_two_way_arbitrage,
     devig_power,
@@ -714,6 +715,18 @@ class RealtimeMissionEngine:
     def get_safe_picks(self, min_win_prob: float = 0.68) -> dict[str, Any]:
         return build_safe_picks(self.fixtures, min_win_prob=min_win_prob)
 
+    def get_under25_picks(
+        self,
+        bankroll_ghs: float = 10000.0,
+        kelly_mult: float = 0.25,
+    ) -> dict[str, Any]:
+        return build_under25_picks(
+            self.fixtures,
+            steam_alerts=list(self.steam_alerts),
+            bankroll_ghs=bankroll_ghs,
+            kelly_mult=kelly_mult,
+        )
+
     def get_closing_odds_map(self) -> dict[str, float]:
         return {m["id"]: m["fairOdds"] for m in self.get_matrix_snapshot()}
 
@@ -1004,6 +1017,7 @@ class RealtimeMissionEngine:
             "arbitrage": self.get_arbitrage_opportunities(),
             "tips": score_and_grade_tips(snapshot, list(self.steam_alerts)),
             "safePicks": self.get_safe_picks(),
+            "under25Picks": self.get_under25_picks(),
             "newSteam": new_steam,
             "latestLog": self.worker_logs[0] if self.worker_logs else None,
         }

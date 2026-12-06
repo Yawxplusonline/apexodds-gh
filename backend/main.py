@@ -164,6 +164,7 @@ async def websocket_mission_stream(ws: WebSocket):
                 "arbitrage": engine.get_arbitrage_opportunities(),
                 "tips": engine.get_consensus_tips(),
                 "safePicks": engine.get_safe_picks(),
+                "under25Picks": engine.get_under25_picks(),
                 "steamAlerts": list(engine.steam_alerts),
                 "workerLogs": list(engine.worker_logs)[:50],
                 "health": engine.get_health_telemetry(),
@@ -213,6 +214,7 @@ async def get_mission_state(tick: bool = Query(False)) -> dict[str, Any]:
         "arbitrage": engine.get_arbitrage_opportunities(),
         "tips": engine.get_consensus_tips(),
         "safePicks": engine.get_safe_picks(),
+        "under25Picks": engine.get_under25_picks(),
         "steamAlerts": list(engine.steam_alerts),
         "workerLogs": list(engine.worker_logs)[:50],
         "health": engine.get_health_telemetry(),
@@ -228,6 +230,38 @@ async def get_safe_picks(min_win_prob: float = Query(0.68, ge=0.55, le=0.92)) ->
     if IS_VERCEL and not engine._real_bootstrapped:
         await engine.ensure_real_data_loaded()
     return engine.get_safe_picks(min_win_prob=min_win_prob)
+
+
+@app.get("/api/v1/under25-picks")
+async def get_under25_picks(
+    bankroll: float = Query(10000.0, ge=100.0),
+    kelly_mult: float = Query(0.25, ge=0.05, le=1.0),
+) -> dict[str, Any]:
+    if IS_VERCEL and not engine._real_bootstrapped:
+        await engine.ensure_real_data_loaded()
+    return engine.get_under25_picks(bankroll_ghs=bankroll, kelly_mult=kelly_mult)
+
+
+@app.post("/api/v1/under25-picks/push")
+async def push_under25_alert(req: PushTipAlertRequest) -> dict[str, Any]:
+    u25_data = engine.get_under25_picks(bankroll_ghs=req.bankrollGhs)
+    pick = next((p for p in u25_data["picks"] if p["matchId"] == req.matchId), None)
+    if not pick:
+        raise HTTPException(status_code=404, detail="Under 2.5 pick not found")
+
+    res = await engine.notifier.dispatch_alert(
+        title=f"[UNDER 2.5 {pick['grade']} • Score {pick['score']}/100] {pick['fixture']}",
+        body_lines=[
+            f"League: {pick['league']} ({pick['kickoff']})",
+            f"Pick: {pick['market']} @ {pick['odds']:.2f} ({pick['bookmaker']} #{pick['gameId']})",
+            f"Edge: +{pick['evPct']:.2f}% EV | P_true: {pick['pTrue']*100:.1f}% (DC MLE {pick['dcUnderProb']*100:.1f}%, xG {pick['expectedTotalGoals']:.2f})",
+            f"Kelly Stake: GHS ₵{pick['slateStakeGhs']:.2f} ({pick['slateStakePct']:.2f}%)",
+        ],
+        config=engine.external_config,
+        force=True,
+    )
+    engine.log("ALERT", "NOTIFIER", f"Dispatched Under 2.5 alert for {pick['fixture']} ({res.get('mode') or ('DELIVERED' if res.get('sent') else 'FAILED')}).")
+    return {"ok": True, "dispatch": res, "alertHistory": list(engine.notifier.history)[:25]}
 
 
 @app.get("/api/v1/tips")

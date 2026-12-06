@@ -8,6 +8,7 @@ import type {
   SafePicksBundle,
   SteamAlert,
   TipsBundle,
+  Under25Bundle,
   WorkerLog,
 } from '../types';
 
@@ -22,6 +23,7 @@ export interface MissionStreamState {
   arbitrage: ArbitrageOpportunity[];
   tips: TipsBundle | null;
   safePicks: SafePicksBundle | null;
+  under25Picks: Under25Bundle | null;
   steamAlerts: SteamAlert[];
   workerLogs: WorkerLog[];
   health: HealthTelemetry | null;
@@ -44,6 +46,7 @@ export function useMissionStream(soundEnabled: boolean): MissionStreamState {
   const [arbitrage, setArbitrage] = useState<ArbitrageOpportunity[]>([]);
   const [tips, setTips] = useState<TipsBundle | null>(null);
   const [safePicks, setSafePicks] = useState<SafePicksBundle | null>(null);
+  const [under25Picks, setUnder25Picks] = useState<Under25Bundle | null>(null);
   const [steamAlerts, setSteamAlerts] = useState<SteamAlert[]>([]);
   const [workerLogs, setWorkerLogs] = useState<WorkerLog[]>([]);
   const [health, setHealth] = useState<HealthTelemetry | null>(null);
@@ -65,6 +68,7 @@ export function useMissionStream(soundEnabled: boolean): MissionStreamState {
     if (Array.isArray(msg.arbitrage)) setArbitrage(msg.arbitrage);
     if (msg.tips) setTips(msg.tips);
     if (msg.safePicks) setSafePicks(msg.safePicks);
+    if (msg.under25Picks) setUnder25Picks(msg.under25Picks);
     if (Array.isArray(msg.steamAlerts)) setSteamAlerts(msg.steamAlerts);
     if (Array.isArray(msg.workerLogs)) setWorkerLogs(msg.workerLogs);
     if (msg.health) setHealth(msg.health);
@@ -180,6 +184,7 @@ export function useMissionStream(soundEnabled: boolean): MissionStreamState {
               setArbitrage(msg.arbitrage || []);
               if (msg.tips) setTips(msg.tips);
               if (msg.safePicks) setSafePicks(msg.safePicks);
+              if (msg.under25Picks) setUnder25Picks(msg.under25Picks);
               setChangedIds(new Set(msg.changedIds || []));
               setLastTickTs(Date.now());
               if (msg.newSteam) {
@@ -297,6 +302,7 @@ export function useMissionStream(soundEnabled: boolean): MissionStreamState {
     arbitrage,
     tips,
     safePicks,
+    under25Picks,
     steamAlerts,
     workerLogs,
     health,

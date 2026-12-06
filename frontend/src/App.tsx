@@ -15,6 +15,7 @@ import {
   Server,
   ShieldCheck,
   Table2,
+  Target,
   TrendingUp,
   Volume2,
   VolumeX,
@@ -29,12 +30,13 @@ import { MissionLedgerView } from './components/MissionLedgerView';
 import { OddsMatrixView } from './components/OddsMatrixView';
 import { SafePicksView } from './components/SafePicksView';
 import { TipsEngineView } from './components/TipsEngineView';
+import { Under25View } from './components/Under25View';
 import { useMissionStream } from './hooks/useMissionStream';
 import { playAlertPing } from './lib/audio';
 import { analyzeFixture, formatGhs } from './lib/quant';
-import type { AnalyzedFixture, ConsensusTip } from './types';
+import type { AnalyzedFixture, ConsensusTip, Under25Pick } from './types';
 
-type TabId = 'betnow' | 'tips' | 'safe' | 'matrix' | 'radar' | 'lab' | 'ledger' | 'architecture';
+type TabId = 'betnow' | 'tips' | 'under25' | 'safe' | 'matrix' | 'radar' | 'lab' | 'ledger' | 'architecture';
 
 const FEATURED_BOOK_OPTIONS = [
   'Football.com GH',
@@ -244,6 +246,38 @@ export default function App() {
     }
   };
 
+  const handleLogUnder25 = async (pick: Under25Pick, stakeGhs: number) => {
+    await handleLogBet({
+      matchId: pick.matchId,
+      fixture: pick.fixture,
+      league: pick.league,
+      market: pick.market,
+      bookmaker: pick.bookmaker,
+      oddsTaken: pick.odds,
+      pTrue: pick.pTrue,
+      evPct: pick.evPct,
+      stakeGhs,
+      closingOdds: pick.fairOdds,
+    });
+  };
+
+  const handlePushUnder25Alert = async (matchId: string) => {
+    const res = await fetch('/api/v1/under25-picks/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ matchId, bankrollGhs: bankroll || 10000 }),
+    });
+    const data = await res.json();
+    await stream.refreshHealth();
+    if (data.dispatch?.mode === 'LOCAL_ONLY') {
+      showToast('Under 2.5 alert logged in-app (configure Telegram/Discord in API & Alerts for external push).');
+    } else if (data.dispatch?.sent) {
+      showToast('Under 2.5 alert pushed to your Telegram / Discord channel!');
+    } else {
+      showToast('Alert push failed — check your Telegram / Discord credentials in API & Alerts.');
+    }
+  };
+
   const handlePushTipAlert = async (matchId: string) => {
     const res = await fetch('/api/v1/tips/push', {
       method: 'POST',
@@ -282,6 +316,11 @@ export default function App() {
           (t.grade === 'A+' || t.grade === 'A' || (t.grade === 'B' && t.score >= 60))
       ).length,
     [stream.tips]
+  );
+
+  const under25Count = useMemo(
+    () => (stream.under25Picks?.picks || []).filter((p) => Boolean(p.isToday)).length,
+    [stream.under25Picks]
   );
 
   const navigateToSection = (tabId: TabId) => {
@@ -435,6 +474,7 @@ export default function App() {
             {[
               { id: 'betnow' as TabId, label: 'Bet Now', icon: Zap, badge: betNowCount, highlight: true },
               { id: 'tips' as TabId, label: 'A+ Tips', icon: Award, badge: actionableTipsCount },
+              { id: 'under25' as TabId, label: 'Under 2.5 Goals', icon: Target, badge: under25Count },
               { id: 'safe' as TabId, label: 'Safe Picks', icon: ShieldCheck, badge: stream.safePicks?.todaySafeCount },
               { id: 'matrix' as TabId, label: '+EV Matrix', icon: Table2, badge: matrixDisplayedFixtures.length },
               { id: 'radar' as TabId, label: 'Arb & Steam', icon: Flame, badge: stream.arbitrage.length },
@@ -721,6 +761,18 @@ export default function App() {
             onOpenMatch={(id) => setActiveModalMatchId(id)}
             onLogTip={handleLogTip}
             onPushAlert={handlePushTipAlert}
+          />
+        )}
+
+        {activeTab === 'under25' && (
+          <Under25View
+            under25Bundle={stream.under25Picks}
+            bankroll={bankroll || 10000}
+            kellyMultiplier={kellyMultiplier}
+            onOpenMatch={(id) => setActiveModalMatchId(id)}
+            onLogUnder25={handleLogUnder25}
+            onPushAlert={handlePushUnder25Alert}
+            onToast={showToast}
           />
         )}
 

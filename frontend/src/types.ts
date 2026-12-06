@@ -43,6 +43,42 @@ export interface SafePicksBundle {
   picks: SafePick[];
 }
 
+export interface Under25Pick {
+  matchId: string;
+  fixture: string;
+  league: string;
+  kickoff: string;
+  isToday: boolean;
+  gameId: string;
+  url: string;
+  market: string;
+  bookmaker: string;
+  odds: number;
+  overOdds: number;
+  pTrue: number;
+  fairOdds: number;
+  dcUnderProb: number;
+  sharpUnderProb: number;
+  expectedTotalGoals: number;
+  powerK: number;
+  evPct: number;
+  score: number;
+  grade: 'A+' | 'A' | 'STRONG B' | 'WATCHLIST' | 'PASS';
+  tierLabel: string;
+  mleReal: boolean;
+  xiVerified: boolean;
+  slateStakePct: number;
+  slateStakeGhs: number;
+  rationale: string[];
+}
+
+export interface Under25Bundle {
+  todayCount: number;
+  strongCount: number;
+  picks: Under25Pick[];
+  watchlistContenders: Under25Pick[];
+}
+
 export interface BestPriceInfo {
   book: string;
   odds: number;

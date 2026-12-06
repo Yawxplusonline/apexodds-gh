@@ -24,6 +24,9 @@ from .tips_engine import (
 from .safe_picks import (
     build_safe_picks,
 )
+from .under25_picks import (
+    build_under25_picks,
+)
 
 __all__ = [
     "compute_dixon_coles_matrix",
@@ -42,4 +45,5 @@ __all__ = [
     "run_walk_forward_backtest",
     "score_and_grade_tips",
     "build_safe_picks",
+    "build_under25_picks",
 ]
